@@ -292,11 +292,11 @@ export class WorldView {
     const fresh: Array<{ obj: THREE.Group; w: number; h: number }> = [];
     for (const b of w.buildings) {
       seen.add(b.id);
-      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}`;
+      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}`;
       const have = this.models.get(b.id);
       if (have && have.key === key) continue;
       if (have) this.dropModel(b.id);
-      const obj = placeModel(mergeByMaterial(stackedModel(b.kind, b.floors ?? 1, !!b.elevator)), b.kind, b.x, b.y, b.rot, tileTop(w, b.x, b.y));
+      const obj = placeModel(mergeByMaterial(stackedModel(b.kind, b.floors ?? 1, !!b.elevator, b.level ?? 1)), b.kind, b.x, b.y, b.rot, tileTop(w, b.x, b.y));
       this.models.set(b.id, { key, obj });
       changed = true;
       const fp = footprint(b.kind, b.rot);

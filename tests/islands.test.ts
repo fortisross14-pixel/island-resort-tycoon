@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ISLANDS, islandLayout } from '../src/sim/islands';
 import { JUNGLE_CLEAR_COST, World, type Layout } from '../src/sim/world';
 import { BUILDINGS } from '../src/sim/buildings';
-import { SCENARIOS } from '../src/sim/scenario';
+import { SCENARIOS, applyPrebuilt } from '../src/sim/scenario';
 import { Sim, TICK } from '../src/sim/sim';
 
 describe('authored islands', () => {
@@ -56,6 +56,37 @@ describe('authored islands', () => {
         expect(flat).toBeGreaterThanOrEqual(40);
       });
     });
+
+  it('upscaled islands keep the dock and landmarks on the ground they were drawn on (Pass 6)', () => {
+    for (const def of ISLANDS.filter((d) => (d.upscale ?? 1) > 1)) {
+      const L = islandLayout(def.id);
+      expect(L.size, def.id).toBe(def.terrain.length * def.upscale!);
+      const at = (x: number, y: number) => L.terrain![y * L.size + x];
+      expect(at(L.dock.x, L.dock.y), def.id).toBe('s');
+      expect(L.heights![L.dock.y * L.size + L.dock.x]).toBe('0');
+      expect('~-*', def.id).toContain(at(L.dock.x, L.dock.y + 1));
+      for (const l of L.landmarks!) {
+        const t = at(l.x, l.y);
+        if (['waterfall', 'ruins', 'viewpoint', 'cave'].includes(l.kind)) expect('sgjk', l.name).toContain(t);
+        else expect('~-*o', l.name).toContain(t);
+      }
+      // Water is never raised and never belongs to a plot.
+      for (let i = 0; i < L.size * L.size; i++)
+        if (!'sgjk'.includes(L.terrain![i])) {
+          expect(L.heights![i]).toBe('0');
+          expect(L.plotMap![i]).toBe('.');
+        }
+    }
+  });
+
+  it('prebuilt resorts are placed in full, also on upscaled islands', () => {
+    for (const s of SCENARIOS.filter((m) => m.prebuilt)) {
+      const w = World.onIsland(islandLayout(s.island), s.startMoney);
+      applyPrebuilt(w, s.prebuilt!);
+      expect(w.buildings.length, s.id).toBe(s.prebuilt!.buildings.length);
+      expect(w.money).toBe(s.startMoney);
+    }
+  });
 
   it('puts every mission on a known island', () => {
     for (const s of SCENARIOS) expect(ISLANDS.map((i) => i.id)).toContain(s.island);
@@ -154,7 +185,7 @@ describe('terrain rules', () => {
   it('switches island in place for a new game (the views keep their World)', () => {
     const w = World.onIsland(islandLayout('coconutKey'));
     w.restore(World.onIsland(islandLayout('twinPalms')).snapshot());
-    expect(w.size).toBe(36);
+    expect(w.size).toBe(islandLayout('twinPalms').size);
     expect(w.layout.id).toBe('twinPalms');
     expect(w.isPath(w.dock.x, w.dock.y)).toBe(true);
   });

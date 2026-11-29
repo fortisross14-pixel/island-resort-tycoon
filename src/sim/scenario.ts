@@ -643,12 +643,17 @@ export class Campaign {
 export function applyPrebuilt(world: World, p: Prebuilt): void {
   const money = world.money;
   world.money = 1e9;
+  // Prebuilt resorts are drawn on the text map; on an upscaled island (Pass 6) they keep
+  // their place beside the dock.
+  const sk = world.layout.sketchDock;
+  const dx = sk ? world.dock.x - sk.x : 0;
+  const dy = sk ? world.dock.y - sk.y : 0;
   for (const [x0, y0, x1, y1] of p.paths) {
-    world.placePath(x0, y0);
-    for (const t of manhattanSteps({ x: x0, y: y0 }, { x: x1, y: y1 })) world.placePath(t.x, t.y);
+    world.placePath(x0 + dx, y0 + dy);
+    for (const t of manhattanSteps({ x: x0 + dx, y: y0 + dy }, { x: x1 + dx, y: y1 + dy })) world.placePath(t.x, t.y);
   }
   for (const b of p.buildings) {
-    const r = world.placeBuilding(b.kind, b.x, b.y, b.rot ?? 0);
+    const r = world.placeBuilding(b.kind, b.x + dx, b.y + dy, b.rot ?? 0);
     if (r.ok && r.building && b.condition !== undefined) r.building.condition = b.condition;
   }
   world.money = money;

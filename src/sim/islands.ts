@@ -18,6 +18,12 @@ export interface IslandDef {
   blurb: string;
   /** Tiny, small, medium or large: shown on the map and used to pick ferry sizes later. */
   scale: 'tiny' | 'small' | 'medium' | 'large';
+  /**
+   * Pass 6: the text map is a sketch drawn at 1/`upscale` of the island's real size. Each
+   * character becomes upscale × upscale tiles, and coasts, hills and plot borders are
+   * roughened with smooth noise so the island doesn't look blocky. Default 1 (as drawn).
+   */
+  upscale?: number;
   dock: Tile;
   /** Plot letters you own at the start. */
   start: string[];
@@ -130,6 +136,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Twin Palms',
     blurb: 'Two jungle hills around a calm inner lagoon, with a long beach in the south.',
     scale: 'medium',
+    upscale: 2,
     dock: { x: 18, y: 29 },
     start: ['A'],
     landmarks: [
@@ -261,6 +268,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Far Sands',
     blurb: 'A long island whose best beach is at the far end, a long walk from the dock.',
     scale: 'medium',
+    upscale: 2,
     dock: { x: 11, y: 28 },
     start: ['A'],
     landmarks: [
@@ -402,6 +410,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Old Harbour',
     blurb: 'A sheltered harbour, a jungle headland and an old resort that has seen better days.',
     scale: 'medium',
+    upscale: 2,
     dock: { x: 21, y: 27 },
     start: ['A'],
     landmarks: [
@@ -537,17 +546,139 @@ export function islandDef(id: string): IslandDef {
 
 const PLOT_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
+/** An island's map at its real size (after upscaling): one string per row for each layer. */
+export interface IslandMap {
+  size: number;
+  terrain: string[];
+  heights: string[];
+  plots: string[];
+  dock: Tile;
+  landmarks: Landmark[];
+  /** How many tiles each character of the text map became. */
+  upscale: number;
+}
+
+const mapCache = new Map<string, IslandMap>();
+
+/** Smooth value noise in [-1, 1] (deterministic: the island is the same every game). */
+function noise(x: number, y: number, seed: number): number {
+  const h = (ix: number, iy: number) => {
+    let n = Math.imul(ix * 374761393 + iy * 668265263 + seed * 2147483647, 1274126177);
+    n = Math.imul(n ^ (n >>> 13), 1103515245);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const fx = x - xi;
+  const fy = y - yi;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = h(xi, yi);
+  const b = h(xi + 1, yi);
+  const c = h(xi, yi + 1);
+  const d = h(xi + 1, yi + 1);
+  return (a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy) * 2 - 1;
+}
+
+const isLandCode = (c: string) => 'sgjk'.includes(c);
+const isWaterCode = (c: string) => !isLandCode(c);
+
+/**
+ * The island at its real size. With `upscale` k, each text tile becomes k×k tiles; the map is
+ * sampled through a smooth warp (about half a sketch tile), so coasts and hill edges wander
+ * naturally (plot borders stay straight). Around the dock and each landmark the warp fades out, so those
+ * keep exactly the ground they were drawn on.
+ */
+export function islandMap(id: string): IslandMap {
+  const cached = mapCache.get(id);
+  if (cached) return cached;
+  const d = islandDef(id);
+  const k = d.upscale ?? 1;
+  const n = d.terrain.length;
+  if (k === 1) {
+    const m: IslandMap = { size: n, terrain: d.terrain, heights: d.heights, plots: d.plots, dock: { ...d.dock }, landmarks: d.landmarks.map((l) => ({ ...l })), upscale: 1 };
+    mapCache.set(id, m);
+    return m;
+  }
+  const size = n * k;
+  const centre = (t: Tile) => ({ x: t.x * k + Math.floor(k / 2), y: t.y * k + Math.floor(k / 2) });
+  // The dock sits on the bottom row of its block, so the water below it stays water.
+  const dock = { x: d.dock.x * k + Math.floor(k / 2), y: d.dock.y * k + k - 1 };
+  const landmarks = d.landmarks.map((l) => ({ ...l, ...centre(l) }));
+  const anchors = [dock, ...landmarks];
+  const amp = 0.55; // in sketch tiles
+  const terrain: string[] = [];
+  const heights: string[] = [];
+  const plots: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let tr = '';
+    let hr = '';
+    let pr = '';
+    for (let x = 0; x < size; x++) {
+      // Fade the warp near the dock and landmarks.
+      let fade = 1;
+      for (const a of anchors) fade = Math.min(fade, Math.max(0, (Math.hypot(x - a.x, y - a.y) - 2) / 4));
+      const u = (x + 0.5) / k + amp * fade * noise(x / 3.2, y / 3.2, 1);
+      const v = (y + 0.5) / k + amp * fade * noise(x / 3.2, y / 3.2, 2);
+      const sx = Math.max(0, Math.min(n - 1, Math.floor(u)));
+      const sy = Math.max(0, Math.min(n - 1, Math.floor(v)));
+      const t = d.terrain[sy][sx];
+      tr += t;
+      hr += d.heights[sy][sx];
+      // Plot borders stay on the sketch's grid (surveyed lots); land the warp pushed past a
+      // border takes the plot of the sketch tile it came from.
+      const px = Math.min(n - 1, Math.floor(x / k));
+      const py = Math.min(n - 1, Math.floor(y / k));
+      const straight = d.plots[py][px];
+      pr += !isLandCode(t) ? '.' : straight !== '.' ? straight : d.plots[sy][sx];
+    }
+    terrain.push(tr);
+    heights.push(hr);
+    plots.push(pr);
+  }
+  // Tidy up: no lone land or water tiles left by the warp, and every raised tile is land.
+  const t2 = terrain.map((r) => [...r]);
+  const h2 = heights.map((r) => [...r]);
+  const p2 = plots.map((r) => [...r]);
+  for (let y = 1; y < size - 1; y++)
+    for (let x = 1; x < size - 1; x++) {
+      const near = [t2[y - 1][x], t2[y + 1][x], t2[y][x - 1], t2[y][x + 1]];
+      const landN = near.filter(isLandCode).length;
+      if (isLandCode(t2[y][x]) && landN === 0) {
+        t2[y][x] = near[0];
+        h2[y][x] = '.';
+        p2[y][x] = '.';
+      } else if (isWaterCode(t2[y][x]) && landN === 4 && t2[y][x] !== 'o') {
+        t2[y][x] = 's';
+        h2[y][x] = '.';
+        p2[y][x] = p2[y - 1][x] !== '.' ? p2[y - 1][x] : p2[y][x - 1];
+      }
+    }
+  const m: IslandMap = {
+    size,
+    terrain: t2.map((r) => r.join('')),
+    heights: h2.map((r) => r.join('')),
+    plots: p2.map((r) => r.join('')),
+    dock,
+    landmarks,
+    upscale: k,
+  };
+  mapCache.set(id, m);
+  return m;
+}
+
 /** Turn an island's text layers into the World's layout. */
 export function islandLayout(id: string): Layout {
   const d = islandDef(id);
-  const size = d.terrain.length;
-  const letters = [...new Set(d.plots.join('').replace(/\./g, ''))].sort();
+  const map = islandMap(id);
+  const size = map.size;
+  const letters = [...new Set(map.plots.join('').replace(/\./g, ''))].sort();
   const plots: Plot[] = letters.map((ch) => {
     let x0 = size;
     let y0 = size;
     let x1 = -1;
     let y1 = -1;
-    d.plots.forEach((row, y) =>
+    map.plots.forEach((row, y) =>
       [...row].forEach((c, x) => {
         if (c !== ch) return;
         x0 = Math.min(x0, x);
@@ -562,11 +693,13 @@ export function islandLayout(id: string): Layout {
     id: d.id,
     name: d.name,
     size,
-    dock: { ...d.dock },
+    dock: { ...map.dock },
     plots,
-    terrain: d.terrain.join(''),
-    heights: d.heights.join('').replace(/\./g, '0'),
-    plotMap: d.plots.join(''),
-    landmarks: d.landmarks.map((l) => ({ ...l })),
+    terrain: map.terrain.join(''),
+    heights: map.heights.join('').replace(/\./g, '0'),
+    plotMap: map.plots.join(''),
+    landmarks: map.landmarks.map((l) => ({ ...l })),
+    upscale: map.upscale,
+    sketchDock: { ...d.dock },
   };
 }

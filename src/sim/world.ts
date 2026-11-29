@@ -53,6 +53,10 @@ export interface Layout {
   plotMap?: string;
   /** Landmarks for hikes and boat tours (Pass 4 step 3). */
   landmarks?: Landmark[];
+  /** Pass 6: tiles per character of the island's text map (bigger islands); default 1. */
+  upscale?: number;
+  /** Where the dock was on the text map (to move a mission's prebuilt resort with it). */
+  sketchDock?: Tile;
 }
 
 /** Terrain codes (see islands.ts). */
@@ -386,7 +390,9 @@ export class World {
   /** Price of a given plot: the standard price scaled by its land area. */
   priceOf(id: number): number {
     const tiles = this.plotTiles(id).length;
-    const base = PLOT_BASE_PRICE * PLOT_PRICE_GROWTH ** this.plotsBought * (tiles / (PLOT_SIZE * PLOT_SIZE));
+    // On an upscaled island a plot has k² times the tiles: price it by the land it was drawn as.
+    const k = this.layout.upscale ?? 1;
+    const base = PLOT_BASE_PRICE * PLOT_PRICE_GROWTH ** this.plotsBought * (tiles / (k * k) / (PLOT_SIZE * PLOT_SIZE));
     return Math.max(500, Math.round(base / 50) * 50);
   }
 

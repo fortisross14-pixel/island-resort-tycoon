@@ -1,4 +1,4 @@
-import { ISLANDS, islandDef, type IslandDef } from '../sim/islands';
+import { ISLANDS, islandDef, islandMap, type IslandDef } from '../sim/islands';
 import { FIRST_XP, REPEAT_XP, type Profile } from '../sim/profile';
 import { BRANCHES, GATE_COUNT, NODES } from '../sim/research';
 import { ARCHIPELAGOS, pointsToOpen } from '../sim/archipelago';
@@ -38,17 +38,19 @@ const TERRAIN_COLORS: Record<string, string> = {
 
 /** A little top-down picture of an island, drawn from its terrain map. */
 function minimap(def: IslandDef): string {
-  const n = def.terrain.length;
-  const px = 4;
+  // Drawn from the island at its real size (Pass 6: bigger islands are upscaled sketches).
+  const map = islandMap(def.id);
+  const n = map.size;
+  const px = Math.max(2, Math.round(144 / n));
   const c = document.createElement('canvas');
   c.width = c.height = n * px;
   const ctx = c.getContext('2d');
   if (!ctx) return '';
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
-      const t = def.terrain[y][x];
+      const t = map.terrain[y][x];
       ctx.fillStyle = TERRAIN_COLORS[t] ?? '#000';
-      const h = def.heights[y][x] === '.' ? 0 : Number(def.heights[y][x]);
+      const h = map.heights[y][x] === '.' ? 0 : Number(map.heights[y][x]);
       ctx.fillRect(x * px, y * px, px, px);
       if (h > 0 && t !== 'j') {
         ctx.fillStyle = `rgba(0,0,0,${0.08 * h})`;

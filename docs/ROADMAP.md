@@ -25,6 +25,7 @@ are deliberately left rough.
 | Pass 3 | Graphics, visuals and GUI | **Done** (Lagoon Glass) |
 | Pass 4 | Islands, ratings, activities and the campaign | **Done** |
 | Pass 5 | Operations: staff, beach, welcome, moving and bulldozing | **First cut done** |
+| Pass 6 | Look: a building kit and bigger islands | **Step 1 done** |
 
 ---
 
@@ -312,3 +313,27 @@ The Caribbean's nine missions, their goals and how they unlock are in [MISSIONS.
 
 Next: lifeguards for pools as a hard rule in later archipelagos, staff morale and training,
 and theme decor and activities per archipelago.
+
+## Pass 6 — The look
+
+Recommended path (after comparing with Citadels & Legions and BattleQuest 3D): 1) a shared
+building kit, 2) smooth ground and the world past the map edge, 3) bigger islands, 4) Blender
+for signature buildings and animated guests.
+
+**Step 1 (done): the building kit and bigger islands.**
+- `src/render/kit.ts`: the parts every building is made of: footings, walls with corner trim,
+  gable, hip and thatch roofs with fascia boards, flat roofs with parapets, framed windows with
+  sills and shutters, doors with frames and steps, verandas with posts and railings, decks,
+  stairs, striped awnings, signs, loungers, parasols, tables, plants, hedges, lanterns, palms.
+  One cached material per colour, so the merged static layer stays at a few hundred draw calls.
+- `src/render/buildings3d.ts`: every building rebuilt from the kit in a Caribbean scheme
+  (pastel walls, white trim, terracotta, teal and thatch roofs). Room buildings grow storey by
+  storey with balconies; the Welcome Center changes with its level (Hut to Grand Terminal).
+- Twin Palms, Far Sands and Old Harbour are now twice the size (72–80 tiles across): each
+  character of their text map becomes 2×2 tiles, and coasts and hill edges are roughened with
+  smooth noise. Plot borders stay straight; plots are priced by the land they were drawn as.
+  The dock and landmarks keep their ground; Old Harbour's prebuilt resort moves with the dock.
+  Saves keep the map they were started on. Coconut Key stays tiny (it is the tutorial).
+- The camera zooms out far enough to see a whole big island.
+
+Next: smooth terrain (no box columns), sea and distant islands to the horizon, camera rotation.

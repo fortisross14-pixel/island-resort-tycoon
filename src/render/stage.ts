@@ -190,7 +190,10 @@ export class Stage {
   /** Zoom by a factor, keeping the ground point under (cx,cy) fixed. */
   zoomAt(factor: number, cx: number, cy: number): void {
     const before = this.groundAt(cx, cy);
-    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, 0.6, 3.5);
+    // Zoom out far enough to see the whole island, even a big one (Pass 6).
+    const span = Math.max(this.bounds.maxX - this.bounds.minX, this.bounds.maxZ - this.bounds.minZ);
+    const min = Math.min(0.6, (this.fit / span) * 1.25);
+    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, min, 3.5);
     this.camera.updateProjectionMatrix();
     const after = this.groundAt(cx, cy);
     if (before && after) this.lookAt(this.target.x + (before.x - after.x), this.target.z + (before.z - after.z));
