@@ -398,18 +398,22 @@ review and leave on the ferry or, between ferries, a water taxi.
   lift the rating, by less than before. (Next: sessions more often, so short stays catch more.)
 
 **The Main Building** (the bigger islands: Twin Palms, Far Sands, Old Harbour, and sandbox).
-- Draw its walls with the Main Building card: drag from corner to corner, 3×3 to 8×6 tiles of
-  flat land you own beside a path (150 a tile). One per resort.
-- Tap it to open the floor plan: floor tabs, a palette and a top-down grid (the door at the
-  front middle and the stairs in a back corner stay clear). Tap or drag to paint; each stroke
-  is paid for (taking things out gives half back). Floors above the first cost 100 a tile.
-  - Ground floor: Reception (two tiles; it checks guests in like a Front Desk), Restrooms
-    (free; two guests a tile), and the buffet: tables (four seats each) and food, drinks and
-    dessert stations. It works with a table and a food station; drinks and desserts add
-    variety (a better meal, a little fun) and more stations shorten the wait. Its price is set
-    in the floor plan.
-  - Upper floors (up to 4): Hotel Rooms, two tiles each, Budget class at the Basic Rooms rate,
-    cheaper to build than cabins.
+- Draw its walls with the Main Building card: drag from corner to corner, 4×4 to 10×10 tiles
+  of flat land you own beside a path (150 a tile). One per resort.
+- Tap it to open the 3D floor editor (`render/interiorScene.ts`, low-poly pieces in
+  `render/interiorModels.ts`): floor tabs, a palette, and the floor seen from above at an
+  angle, with a green or red ghost of the piece under your finger. The door (front middle) and
+  the stairs (back-left corner) stay clear. Everything is paid for as you place it; taking it
+  out gives half back. Floors above the first cost 100 a tile.
+  - Modules: Hotel Room (3×2, Budget class at the Basic Rooms rate, cheaper than cabins),
+    Guest Services (3×2, ground floor; checks guests in like a Front Desk) and Restrooms
+    (2×2). Rotate them with the ⟳ button or R. Rooms and restrooms also go upstairs (up to 4
+    floors; a floor needs the one below in use).
+  - The buffet is modular: lay buffet floor tile by tile (drag), then put furniture on it:
+    Food, Drinks and Dessert Stations and Tables (four chairs, four seats). It works with a
+    table and a food station. Quality = the kinds of station (up to 3) + 0.4 for every extra
+    station (up to 2 more), shown as stars; it lifts the meal, and more stations shorten the
+    wait. Its price is set in the editor.
 - Each function is a wing the simulation already knows (a room building, a front desk, a
   venue), so guests book its rooms and eat at its buffet like anywhere else, walking to its
   door. Rooms guests are staying in can't be taken out. It wears and is repaired as one.

@@ -711,15 +711,15 @@ export class Sim {
     if (b.kind === 'buffetHall') {
       const parent = b.parentId !== undefined ? this.building(b.parentId) : undefined;
       const s = parent?.interior ? summarise(parent.interior) : null;
-      const v = s?.variety ?? 0;
+      const q = s?.quality ?? 1;
       const stations = s ? s.food + s.drink + s.dessert : 1;
       return {
         ...def,
         capacity: Math.max(4, b.units ?? 4),
-        gain: def.gain + v * 8,
-        // More stations, a shorter wait for food.
-        service: Math.max(3, def.service - (stations - 1) * 0.6),
-        bonus: (s && s.drink > 0 ? { comfort: 5 + v * 4, fun: 8 } : { comfort: 5 + v * 4 }) as Partial<Meters>,
+        // More stations and more kinds of food: a better meal, and less waiting.
+        gain: def.gain + Math.round(q * 6),
+        service: Math.max(3, def.service - (stations - 1) * 0.5),
+        bonus: (s && s.drink > 0 ? { comfort: 4 + Math.round(q * 3), fun: 6 + 2 * s.drink } : { comfort: 4 + Math.round(q * 3) }) as Partial<Meters>,
       };
     }
     if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, (b.units ?? 1) * 2) };

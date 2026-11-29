@@ -1,5 +1,5 @@
 import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeStarts, type Landmark, type Route } from './activities';
-import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, summarise, validInterior, type Interior } from './mainBuilding';
+import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, normaliseInterior, summarise, validInterior, type Interior } from './mainBuilding';
 import {
   zoneOf,
   BUILDINGS,
@@ -511,7 +511,7 @@ export class World {
     const y = Math.min(y0, y1);
     const w = Math.abs(x1 - x0) + 1;
     const h = Math.abs(y1 - y0) + 1;
-    const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(w, h), floors: 1 };
+    const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(), floors: 1 };
     this.money -= check.cost!;
     this.buildingsById.set(b.id, b);
     for (const t of this.tilesOf(b)) {
@@ -541,7 +541,7 @@ export class World {
       ['hotelRooms', s.rooms],
       ['lobbyDesk', s.reception ? 1 : 0],
       ['buffetHall', s.seats],
-      ['restrooms', s.wc],
+      ['restrooms', s.wc * 2],
     ];
     const wings = this.wingsOf(id);
     if (keep)
@@ -551,7 +551,7 @@ export class World {
         if (why) return fail(why);
       }
     this.money -= cost;
-    b.interior = { floors: next.floors.map((f) => [...f]) };
+    b.interior = structuredClone(next);
     b.floors = s.floors;
     for (const [kind, units] of want) {
       const wing = wings.find((x) => x.kind === kind);
@@ -1035,7 +1035,12 @@ export class World {
     this.occ.fill(0);
     this.buildingsById.clear();
     for (const i of s.paths) this.paths[i] = 1;
-    for (const b of s.buildings) this.buildingsById.set(b.id, structuredClone(b));
+    for (const b of s.buildings) {
+      const c = structuredClone(b);
+      // A plan from before the 3D floor editor starts empty (its walls stay).
+      if (c.kind === 'mainBuilding') c.interior = normaliseInterior(c.interior);
+      this.buildingsById.set(c.id, c);
+    }
     // Wings have no tiles of their own: only their Main Building marks the map.
     for (const b of this.buildingsById.values()) if (b.parentId === undefined) for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = b.id;
     this.routesByHub.clear();

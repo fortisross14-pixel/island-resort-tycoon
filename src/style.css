@@ -1068,3 +1068,8 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 .auto-head { margin: 12px 0 4px; font-family: var(--display); font-size: 15px; }
 .check.locked { opacity: 0.6; }
 .interior.settled { animation: none; }
+
+.int-stage { position: relative; height: min(52vh, 460px); border-radius: 16px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, #e9f6f4, #c9e6e4); }
+.int-stage canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.int-rotate { position: absolute; right: 10px; bottom: 10px; width: 48px; height: 48px; border-radius: 24px; background: #fff; box-shadow: var(--shade); font-size: 22px; font-weight: 800; color: var(--ink); }
+.interior { width: min(720px, 100%); }

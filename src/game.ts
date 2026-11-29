@@ -29,7 +29,7 @@ import { monthName, monthYear } from './sim/calendar';
 import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
-import { paint } from './sim/mainBuilding';
+import type { Interior } from './sim/mainBuilding';
 import { priceOf, type PriceStep } from './sim/needs';
 
 type Tool =
@@ -319,7 +319,7 @@ export class Game {
     );
     this.coach = new Coach(hudRoot);
     this.interior = new InteriorEditor(hudRoot, {
-      onPaint: (floor, cells, cell) => this.paintInterior(floor, cells, cell),
+      onEdit: (next) => this.editInterior(next),
       onBuffetPrice: (step) => {
         const wing = this.mainWing('buffetHall');
         if (wing) this.sim.setPrice(wing.id, step);
@@ -1512,7 +1512,6 @@ export class Game {
       w: m.size.w,
       h: m.size.h,
       interior: m.interior,
-      money: this.world.money,
       roomsInUse: rooms ? this.sim.occupancy(rooms.id) : 0,
       buffetPrice: buffet ? this.sim.venue(buffet.id).price : null,
       buffetPrices: [0, 1, 2, 3, 4].map((i) => priceOf('buffetHall', i as PriceStep)),
@@ -1521,10 +1520,9 @@ export class Game {
     else this.interior.show(view);
   }
 
-  private paintInterior(floor: number, cells: number[], cell: Parameters<typeof paint>[5]) {
+  private editInterior(next: Interior) {
     const m = this.mainBuilding;
-    if (!m || !m.size || !m.interior) return { ok: false as const, reason: 'No Main Building' };
-    const next = paint(m.interior, m.size.w, m.size.h, floor, cells, cell);
+    if (!m) return { ok: false as const, reason: 'No Main Building' };
     const r = this.sim.editInterior(m.id, next);
     if (!r.ok) {
       this.sfx.play('error');
