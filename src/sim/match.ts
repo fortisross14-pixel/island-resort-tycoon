@@ -55,7 +55,7 @@ export interface Matchable {
 }
 
 export function accessOf(world: World, b: Building): Tile[] {
-  return world.accessTiles(world.footprintTiles(b.kind, b.x, b.y, b.rot));
+  return world.accessTiles(world.tilesOf(b));
 }
 
 /** Shortest path distance between two buildings' doors (or a building and the dock). */
@@ -72,10 +72,10 @@ function nearKind(paths: PathGraph, world: World, room: Building, kind: Building
 }
 
 function isQuiet(world: World, room: Building): boolean {
-  const tiles = world.footprintTiles(room.kind, room.x, room.y, room.rot);
+  const tiles = world.tilesOf(room);
   for (const b of world.buildings) {
     if (!BUILDINGS[b.kind].noisy) continue;
-    for (const f of world.footprintTiles(b.kind, b.x, b.y, b.rot))
+    for (const f of world.tilesOf(b))
       for (const t of tiles) if (Math.max(Math.abs(f.x - t.x), Math.abs(f.y - t.y)) <= NOISE_RADIUS) return false;
   }
   return true;

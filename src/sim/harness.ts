@@ -101,7 +101,8 @@ export class Bot {
 
     const rooms = this.w.buildings.filter((b) => sim.isRoom(b));
     const capacity = rooms.reduce((s, b) => s + sim.capacity(b), 0);
-    const demand = r.nextArrivals;
+    // Pass 8: stays are 5–30 nights, so each room takes two or three parties a month.
+    const demand = Math.ceil(r.nextArrivals / 2.5);
     const housed = sim.guests.filter((g) => g.roomId !== null && !g.leaving).length;
     const freeTomorrow = capacity - housed + r.checkingOut;
 

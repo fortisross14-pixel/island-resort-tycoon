@@ -28,6 +28,9 @@ import { Sound } from './ui/sfx';
 import { monthName, monthYear } from './sim/calendar';
 import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
+import { InteriorEditor } from './ui/interior';
+import { paint } from './sim/mainBuilding';
+import { priceOf, type PriceStep } from './sim/needs';
 
 type Tool =
   | { type: 'none' }
@@ -124,6 +127,9 @@ export class Game {
   /** What carries over between missions: experience, research and medals (Pass 4 step 4). */
   readonly profile: Profile;
   private certificate: HTMLElement;
+  /** Pass 8: the Main Building's floor plan, and the walls being drawn. */
+  private interior!: InteriorEditor;
+  private mainDraw: { x0: number; y0: number; x1: number; y1: number } | null = null;
   /** Medals won at the moment on screen, and the speed to go back to (Pass 5). */
   private milestone: { won: Array<{ tier: MedalTier; xp: number; first: boolean }>; speed: Speed } | null = null;
   private speed: Speed = 1;
@@ -294,7 +300,7 @@ export class Game {
       onReview: (rv) => {
         const b = this.world.buildings.find((x) => x.id === rv.buildingId);
         if (!b) return;
-        const { w, h } = footprint(b.kind, b.rot);
+        const { w, h } = this.world.sizeOf(b);
         this.stage.lookAt(b.x + w / 2, b.y + h / 2);
         this.panel.showBuilding(b.id);
       },
@@ -312,6 +318,15 @@ export class Game {
       () => ({ name: this.sim.campaign?.def.name ?? 'Sandbox', when: monthYear(this.world.day) }),
     );
     this.coach = new Coach(hudRoot);
+    this.interior = new InteriorEditor(hudRoot, {
+      onPaint: (floor, cells, cell) => this.paintInterior(floor, cells, cell),
+      onBuffetPrice: (step) => {
+        const wing = this.mainWing('buffetHall');
+        if (wing) this.sim.setPrice(wing.id, step);
+        this.save();
+      },
+      onClose: () => undefined,
+    });
     this.certificate = document.createElement('div');
     this.certificate.className = 'report-backdrop';
     this.certificate.hidden = true;
@@ -432,7 +447,7 @@ export class Game {
     for (const [id, amount] of this.roomPops) {
       const b = this.world.buildings.find((x) => x.id === id);
       if (!b || amount <= 0) continue;
-      const { w, h } = footprint(b.kind, b.rot);
+      const { w, h } = this.world.sizeOf(b);
       this.coinPops.spawn(b.x + w / 2, b.y + h / 2, amount, this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT + 0.4 * ((b.floors ?? 1) - 1));
     }
     this.roomPops.clear();
@@ -445,12 +460,13 @@ export class Game {
       this.world.buildings
         .filter((b) => this.sim.isRoom(b))
         .map((b) => {
-          const { w, h } = footprint(b.kind, b.rot);
+          const { w, h } = this.world.sizeOf(b);
           return {
             id: b.id,
             x: b.x + w / 2,
             z: b.y + h / 2,
-            top: this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT + 1.15 + 0.58 * ((b.floors ?? 1) - 1),
+            // A Main Building's rooms: above its roof (a tall lobby and a storey per floor).
+            top: this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT + (b.parentId !== undefined ? 1.3 + 0.58 * ((this.world.buildings.find((p) => p.id === b.parentId)?.floors ?? 1) - 1) : 1.15 + 0.58 * ((b.floors ?? 1) - 1)),
             occupied: this.sim.occupancy(b.id),
             capacity: this.sim.capacity(b),
             condition: conditionOf(b),
@@ -525,7 +541,7 @@ export class Game {
       case 'purchase': {
         const b = this.world.buildings.find((x) => x.id === e.buildingId);
         if (!b) return;
-        const { w, h } = footprint(b.kind, b.rot);
+        const { w, h } = this.world.sizeOf(b);
         this.sfx.play('coin');
         return this.coinPops.spawn(b.x + w / 2, b.y + h / 2, e.amount, this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT);
       }
@@ -660,7 +676,7 @@ export class Game {
     const marks: RoomMark[] = [];
     for (const b of this.world.buildings) {
       if (!this.sim.isRoom(b)) continue;
-      const tiles = this.world.footprintTiles(b.kind, b.x, b.y, b.rot);
+      const tiles = this.world.tilesOf(b);
       if (!this.sim.hasVacancy(b)) marks.push({ id: b.id, tiles, tone: 'info', label: 'Full', floors: b.floors });
       else {
         const { score } = this.sim.match(g, b);
@@ -673,8 +689,7 @@ export class Game {
   /** Room under a screen point, if any. */
   private roomAt(clientX: number, clientY: number) {
     const t = this.tileAt(clientX, clientY);
-    const b = t && this.world.buildingAt(t.x, t.y);
-    return b && this.sim.isRoom(b) ? b : null;
+    return t ? this.asRoom(this.world.buildingAt(t.x, t.y)) : null;
   }
 
   private onGuestDown(id: number, e: PointerEvent): void {
@@ -755,7 +770,7 @@ export class Game {
               ? 'bulldoze'
               : null;
     this.hud.setActive(t.type === 'route' ? 'route' : t.type === 'move' ? 'route' : active, t.type === 'build' || t.type === 'move');
-    this.hud.setHint(HINTS[t.type]);
+    this.hud.setHint(t.type === 'build' && t.kind === 'mainBuilding' ? 'Drag from one corner to the other to draw the walls (3×3 to 8×6, on flat land by a path)' : HINTS[t.type]);
     if (t.type === 'route') this.drawDraft();
   }
 
@@ -764,7 +779,7 @@ export class Game {
   private focusBuilding(id: number): void {
     const b = this.world.buildings.find((x) => x.id === id);
     if (!b) return;
-    const { w, h } = footprint(b.kind, b.rot);
+    const { w, h } = this.world.sizeOf(b);
     this.stage.lookAt(b.x + w / 2, b.y + h / 2);
     this.setTab('none');
     this.panel.showBuilding(id);
@@ -1171,6 +1186,9 @@ export class Game {
     this.hud.setLandPrice(land);
     this.hud.setAffordable('land', this.world.money >= land);
     for (const k of BUILDING_KINDS) this.hud.setAffordable(k, this.world.money >= BUILDINGS[k].cost);
+    // Pass 8: the Main Building is for the bigger islands, one per resort; walls from 150 a tile.
+    this.hud.setCardHidden('mainBuilding', !this.world.mainBuildingAllowed || !!this.mainBuilding);
+    this.hud.setAffordable('mainBuilding', this.world.money >= 9 * 150);
     // A ghost that just became affordable should turn green.
     if (this.tool.type === 'build' && this.ghostAt) this.previewBuild(this.ghostAt);
   }
@@ -1243,6 +1261,11 @@ export class Game {
     if (!t) return this.view.hideGhost();
     switch (this.tool.type) {
       case 'build':
+        if (this.tool.kind === 'mainBuilding') {
+          if (!this.mainDraw) this.view.highlight([t], this.world.isLand(t.x, t.y) && !this.world.buildingAt(t.x, t.y) ? 'info' : 'bad');
+          return;
+        }
+        return this.previewBuild(t);
       case 'move':
         return this.previewBuild(t);
       case 'path':
@@ -1250,7 +1273,7 @@ export class Game {
         return this.view.highlight([t], this.world.isPath(t.x, t.y) || this.world.canPlacePath(t.x, t.y).ok ? 'ok' : 'bad');
       case 'demolish': {
         const b = this.world.buildingAt(t.x, t.y);
-        if (b) return this.view.highlight(this.world.footprintTiles(b.kind, b.x, b.y, b.rot), 'bad');
+        if (b) return this.view.highlight(this.world.tilesOf(b), 'bad');
         if (this.world.isPath(t.x, t.y))
           return this.view.highlight([t], this.world.canRemovePath(t.x, t.y).ok ? 'bad' : 'info');
         if (this.world.clearCost(t.x, t.y)) return this.view.highlight([t], this.world.canClear(t.x, t.y).ok ? 'warn' : 'info');
@@ -1325,10 +1348,12 @@ export class Game {
     }
     const b = this.world.buildingAt(t.x, t.y);
     if (this.selectedGuest !== null) {
-      if (b && this.sim.isRoom(b)) return this.tryCheckIn(this.selectedGuest, b.id);
+      const room = this.asRoom(b);
+      if (room) return this.tryCheckIn(this.selectedGuest, room.id);
       if (!g) return this.selectGuest(null);
     }
     if (g) return this.panel.showGuest(g.id);
+    if (b?.kind === 'mainBuilding') return this.openInterior();
     if (b) return this.panel.showBuilding(b.id);
     this.panel.close();
   }
@@ -1459,6 +1484,89 @@ export class Game {
    * Esc: close the topmost layer only, in stacking order — dialogs, popovers, side panels,
    * the selected guest, the active tool, then the sheet. The night report stays until Start day.
    */
+  // ---------- the Main Building (Pass 8) ----------
+
+  private get mainBuilding() {
+    return this.world.buildings.find((b) => b.kind === 'mainBuilding');
+  }
+
+  private mainWing(kind: 'hotelRooms' | 'buffetHall' | 'lobbyDesk' | 'restrooms') {
+    const m = this.mainBuilding;
+    return m ? this.world.wingsOf(m.id).find((b) => b.kind === kind) : undefined;
+  }
+
+  /** A building you can put guests in: a room building, or the Main Building's hotel rooms. */
+  private asRoom(b: ReturnType<World['buildingAt']>) {
+    if (!b) return null;
+    if (b.kind === 'mainBuilding') return this.world.wingsOf(b.id).find((x) => x.kind === 'hotelRooms') ?? null;
+    return this.sim.isRoom(b) ? b : null;
+  }
+
+  private openInterior(): void {
+    const m = this.mainBuilding;
+    if (!m || !m.size || !m.interior) return;
+    const rooms = this.mainWing('hotelRooms');
+    const buffet = this.mainWing('buffetHall');
+    const view = {
+      id: m.id,
+      w: m.size.w,
+      h: m.size.h,
+      interior: m.interior,
+      money: this.world.money,
+      roomsInUse: rooms ? this.sim.occupancy(rooms.id) : 0,
+      buffetPrice: buffet ? this.sim.venue(buffet.id).price : null,
+      buffetPrices: [0, 1, 2, 3, 4].map((i) => priceOf('buffetHall', i as PriceStep)),
+    };
+    if (this.interior.open) this.interior.update(view);
+    else this.interior.show(view);
+  }
+
+  private paintInterior(floor: number, cells: number[], cell: Parameters<typeof paint>[5]) {
+    const m = this.mainBuilding;
+    if (!m || !m.size || !m.interior) return { ok: false as const, reason: 'No Main Building' };
+    const next = paint(m.interior, m.size.w, m.size.h, floor, cells, cell);
+    const r = this.sim.editInterior(m.id, next);
+    if (!r.ok) {
+      this.sfx.play('error');
+      return r;
+    }
+    this.sfx.play(r.cost > 0 ? 'place' : 'tap');
+    if (r.cost > 0) this.hud.bump('coins');
+    this.save();
+    queueMicrotask(() => this.openInterior());
+    return r;
+  }
+
+  /** Drawing the walls: the rectangle so far, shown on the map. */
+  private previewMain(): void {
+    const d = this.mainDraw;
+    if (!d) return;
+    const tiles: Tile[] = [];
+    for (let y = Math.min(d.y0, d.y1); y <= Math.max(d.y0, d.y1); y++) for (let x = Math.min(d.x0, d.x1); x <= Math.max(d.x0, d.x1); x++) tiles.push({ x, y });
+    const r = this.world.canPlaceMain(d.x0, d.y0, d.x1, d.y1);
+    this.view.highlight(tiles, r.ok ? 'ok' : 'bad');
+    const w = Math.abs(d.x1 - d.x0) + 1;
+    const h = Math.abs(d.y1 - d.y0) + 1;
+    this.hud.setHint(r.ok ? `${w} × ${h} tiles · ${r.cost!.toLocaleString('en-US')} coins for the walls` : `${w} × ${h}: ${r.reason}`);
+  }
+
+  private placeMainDrawn(): void {
+    const d = this.mainDraw;
+    this.mainDraw = null;
+    this.view.hideGhost();
+    if (!d) return;
+    const r = this.history.run(() => this.world.placeMain(d.x0, d.y0, d.x1, d.y1));
+    if (!r.ok) {
+      this.sfx.play('error');
+      return this.hud.toast(r.reason);
+    }
+    this.sfx.play('place');
+    this.setTool({ type: 'none' });
+    this.hud.toast('Walls up! Lay out the floors inside', 'good');
+    this.save();
+    this.openInterior();
+  }
+
   /** Right click or the ✕ button: stop the current tool (a route in progress is dropped). */
   private cancelTool(): void {
     if (this.tool.type === 'route') return this.finishRoute(false);
@@ -1522,6 +1630,13 @@ export class Game {
       if (t) this.paintBeach(t);
       return;
     }
+    if (this.tool.type === 'build' && this.tool.kind === 'mainBuilding') {
+      if (t) {
+        this.mainDraw = { x0: t.x, y0: t.y, x1: t.x, y1: t.y };
+        this.previewMain();
+      }
+      return;
+    }
     if (this.tool.type === 'path') {
       this.history.begin();
       this.stroke = { last: null, placed: 0, firstError: null };
@@ -1574,6 +1689,14 @@ export class Game {
     if (!t) return;
     if (this.tool.type === 'route') return this.routeTo(t);
     if (this.tool.type === 'beach') return this.paintBeach(t);
+    if (this.mainDraw) {
+      if (t.x !== this.mainDraw.x1 || t.y !== this.mainDraw.y1) {
+        this.mainDraw.x1 = t.x;
+        this.mainDraw.y1 = t.y;
+        this.previewMain();
+      }
+      return;
+    }
     if (this.tool.type === 'path') {
       const last = this.stroke?.last;
       if (!last || last.x !== t.x || last.y !== t.y) this.strokeTo(t);
@@ -1614,6 +1737,7 @@ export class Game {
         if (e.pointerType !== 'mouse') this.view.hideGhost();
         return;
       case 'build':
+        if (this.tool.kind === 'mainBuilding') return this.placeMainDrawn();
         if (t) this.tryBuild(t);
         if (e.pointerType !== 'mouse') this.view.hideGhost();
         return;

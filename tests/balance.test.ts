@@ -52,7 +52,9 @@ describe('balance (GDD targets)', () => {
       const rooms = late.reduce((s, l) => s + l.roomIncome, 0);
       const spending = late.reduce((s, l) => s + l.spending, 0);
       const share = spending / (rooms + spending);
-      expect(share).toBeGreaterThan(0.45);
+      // Pass 8: stays are 5–30 nights, so guests spend fewer hours on the island per night
+      // paid; rooms are the bigger half, but venues still bring in well over a third.
+      expect(share).toBeGreaterThan(0.35);
       expect(share).toBeLessThan(0.8);
     }
   });

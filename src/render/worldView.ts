@@ -6,6 +6,7 @@ import { buildingModel, mergeByMaterial, mergeLayer, pathMesh, stackedModel } fr
 import { buildPalms, buildPier, buildTerrain, tileTop } from './terrain';
 import type { Stage } from './stage';
 import { Scenery } from './scenery';
+import { mainBuildingModel } from './buildings3d';
 import { tickWater } from './textures';
 
 export type HighlightTone = 'ok' | 'warn' | 'bad' | 'info';
@@ -366,15 +367,25 @@ export class WorldView {
     let changed = false;
     const fresh: Array<{ obj: THREE.Group; w: number; h: number }> = [];
     for (const b of w.buildings) {
+      // A Main Building's wings live inside it: the building draws them (Pass 8).
+      if (b.parentId !== undefined) continue;
       seen.add(b.id);
-      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}`;
+      const plan = b.kind === 'mainBuilding' ? JSON.stringify([b.size, b.interior]) : '';
+      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}|${plan}`;
       const have = this.models.get(b.id);
       if (have && have.key === key) continue;
       if (have) this.dropModel(b.id);
-      const obj = placeModel(mergeByMaterial(stackedModel(b.kind, b.floors ?? 1, !!b.elevator, b.level ?? 1)), b.kind, b.x, b.y, b.rot, tileTop(w, b.x, b.y));
+      const model =
+        b.kind === 'mainBuilding' && b.size && b.interior
+          ? mainBuildingModel(b.size.w, b.size.h, b.interior)
+          : stackedModel(b.kind, b.floors ?? 1, !!b.elevator, b.level ?? 1);
+      const fp0 = w.sizeOf(b);
+      const obj = mergeByMaterial(model);
+      obj.position.set(b.x + fp0.w / 2, tileTop(w, b.x, b.y), b.y + fp0.h / 2);
+      obj.rotation.y = b.size ? 0 : -b.rot * (Math.PI / 2);
       this.models.set(b.id, { key, obj });
       changed = true;
-      const fp = footprint(b.kind, b.rot);
+      const fp = w.sizeOf(b);
       if (!have) fresh.push({ obj, w: fp.w, h: fp.h });
     }
     for (const id of [...this.models.keys()])

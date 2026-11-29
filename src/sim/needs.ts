@@ -69,6 +69,9 @@ export const VENUES: Partial<Record<BuildingKind, VenueDef>> = {
   giftShop: { need: 'fun', gain: 30, capacity: 3, service: 3, lineMax: 3, basePrice: 12 },
   // Free to use: it earns through happier guests and better reviews (GDD "Free (appeal)").
   pool: { need: 'fun', gain: 35, capacity: 10, service: 7, lineMax: 6, basePrice: 0, bonus: { comfort: 25 } },
+  // Pass 8: the Main Building's wings (capacity and gain follow the floor plan, Sim.venueDef).
+  buffetHall: { need: 'hunger', gain: 60, capacity: 4, service: 6, lineMax: 6, basePrice: 22, bonus: { comfort: 5 } },
+  restrooms: { need: 'comfort', gain: 20, capacity: 2, service: 2, lineMax: 3, basePrice: 0 },
   // Tier 2 (Pass 1)
   italianRestaurant: RESTAURANT,
   seafoodRestaurant: RESTAURANT,
@@ -137,7 +140,7 @@ export function lowestNeed(m: Meters): Need {
 
 /** Nightly room rate per party at the "Fair" step, by room tier. */
 /** Price of a room per calendar night, by tier (Pass 6: billed night by night, 30 a month). */
-export const ROOM_BASE_RATE: Record<number, number> = { 1: 3, 2: 6, 3: 10, 4: 16 };
+export const ROOM_BASE_RATE: Record<number, number> = { 1: 6, 2: 11, 3: 20, 4: 34 };
 
 export function roomRateOf(tier: number, step: PriceStep): number {
   return Math.round((ROOM_BASE_RATE[tier] ?? 50) * PRICE_STEPS[step].mult);

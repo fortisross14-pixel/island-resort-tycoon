@@ -1,3 +1,4 @@
+import { longStays } from './flow';
 import { describe, expect, it } from 'vitest';
 import { GUEST_TYPES, GUEST_TYPE_KEYS, SECONDS_PER_GAME_HOUR, Sim, TICK, type Guest } from '../src/sim/sim';
 import { World } from '../src/sim/world';
@@ -28,8 +29,9 @@ function setRating(sim: Sim, stars: number): void {
 function arrivals(sim: Sim, days: number): Set<string> {
   const seen = new Set<string>();
   sim.autoCheckIn = true;
-  for (let d = 0; d < days; d++) {
-    runHours(sim, 16);
+  // Stays are short (Pass 8): look every hour, not just at the end of the month.
+  for (let h = 0; h < days * 16; h++) {
+    runHours(sim, 1);
     for (const g of sim.guests) seen.add(g.type);
   }
   return seen;
@@ -56,7 +58,7 @@ describe('guest types (Pass 1)', () => {
   it('a 5-star rating brings families, wellness seekers, party groups and VIPs', () => {
     const sim = new Sim(resort());
     setRating(sim, 5);
-    const seen = arrivals(sim, 6);
+    const seen = arrivals(sim, 10);
     for (const t of ['family', 'wellness', 'party', 'vip']) expect(seen.has(t), t).toBe(true);
   });
 
@@ -105,6 +107,7 @@ describe('guest types (Pass 1)', () => {
 
   it('party groups stay out late; others head in at 21:00', () => {
     const sim = new Sim(resort());
+    longStays(sim);
     setRating(sim, 5);
     sim.autoCheckIn = true;
     for (let d = 0; d < 3; d++) runHours(sim, 16);
@@ -123,6 +126,7 @@ describe('guest types (Pass 1)', () => {
     const d = w.dock;
     w.placeBuilding('nightclub', d.x + 1, 12, 0);
     const sim = new Sim(w);
+    longStays(sim);
     setRating(sim, 5);
     sim.autoCheckIn = true;
     sim.pauseAtNight = true;

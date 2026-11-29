@@ -1,4 +1,5 @@
 import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeStarts, type Landmark, type Route } from './activities';
+import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, summarise, validInterior, type Interior } from './mainBuilding';
 import {
   zoneOf,
   BUILDINGS,
@@ -124,6 +125,12 @@ export interface Building {
   condition?: number;
   /** Upgrade level (the Welcome Center, Pass 5); 1 when absent. */
   level?: number;
+  /** Pass 8, Main Building: the walls you drew (rot is always 0) and the floor plan. */
+  size?: { w: number; h: number };
+  interior?: Interior;
+  /** Pass 8, a wing inside a Main Building: its parent, and how many rooms, seats or stalls. */
+  parentId?: number;
+  units?: number;
 }
 
 /**
@@ -131,11 +138,12 @@ export interface Building {
  * more than that), and what the upgrade to that level costs.
  */
 export const WELCOME_LEVELS: Array<{ parties: number; cost: number; name: string }> = [
-  { parties: 1, cost: 0, name: 'Hut' },
-  { parties: 3, cost: 800, name: 'Kiosk' },
-  { parties: 6, cost: 2500, name: 'Lodge' },
-  { parties: 10, cost: 8000, name: 'Pavilion' },
-  { parties: 16, cost: 16000, name: 'Grand Terminal' },
+  // Pass 8: stays are 5–30 nights, so a room sees two or three parties a month.
+  { parties: 4, cost: 0, name: 'Hut' },
+  { parties: 8, cost: 800, name: 'Kiosk' },
+  { parties: 14, cost: 2500, name: 'Lodge' },
+  { parties: 22, cost: 8000, name: 'Pavilion' },
+  { parties: 32, cost: 16000, name: 'Grand Terminal' },
 ];
 
 export function conditionOf(b: Building): number {
@@ -151,6 +159,8 @@ export function floorsOf(b: Building): number {
 
 /** Everything spent on a building: its price, extra floors and an elevator. */
 export function investedIn(b: Building): number {
+  if (b.kind === 'mainBuilding' && b.size && b.interior) return mainValue(b.size.w, b.size.h, b.interior);
+  if (BUILDINGS[b.kind].component) return 0;
   return BUILDINGS[b.kind].cost + (floorsOf(b) - 1) * floorCost(b.kind) + (b.elevator ? ELEVATOR_COST : 0);
 }
 
@@ -435,6 +445,125 @@ export class World {
     return out;
   }
 
+  /** A building's width and depth on the map (a Main Building's drawn walls; a wing's parent's). */
+  sizeOf(b: Building): { w: number; h: number } {
+    if (b.parentId !== undefined) {
+      const p = this.buildingsById.get(b.parentId);
+      if (p) return this.sizeOf(p);
+    }
+    return b.size ? { ...b.size } : footprint(b.kind, b.rot);
+  }
+
+  /** The tiles a building stands on (a wing shares its Main Building's). */
+  tilesOf(b: Building): Tile[] {
+    const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
+    const at = p ?? b;
+    const { w, h } = this.sizeOf(at);
+    const out: Tile[] = [];
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) out.push({ x: at.x + dx, y: at.y + dy });
+    return out;
+  }
+
+  /** The wings of a Main Building. */
+  wingsOf(id: number): Building[] {
+    return this.buildings.filter((b) => b.parentId === id);
+  }
+
+  // ---------- the Main Building (Pass 8) ----------
+
+  /** Room for a Main Building on this island (the bigger ones). */
+  get mainBuildingAllowed(): boolean {
+    return this.size >= MAIN_ISLAND_SIZE || !this.layout.terrain;
+  }
+
+  /** Walls drawn from one corner tile to the other. */
+  canPlaceMain(x0: number, y0: number, x1: number, y1: number): Result & { cost?: number } {
+    const x = Math.min(x0, x1);
+    const y = Math.min(y0, y1);
+    const w = Math.abs(x1 - x0) + 1;
+    const h = Math.abs(y1 - y0) + 1;
+    if (!this.mainBuildingAllowed) return fail('Only on the bigger islands');
+    if (this.buildings.some((b) => b.kind === 'mainBuilding')) return fail('One Main Building per resort');
+    if (w < MAIN_MIN || h < MAIN_MIN) return fail(`At least ${MAIN_MIN}×${MAIN_MIN} tiles`);
+    if (Math.max(w, h) > MAIN_MAX_W || Math.min(w, h) > MAIN_MAX_H) return fail(`At most ${MAIN_MAX_W}×${MAIN_MAX_H} tiles`);
+    const tiles: Tile[] = [];
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) tiles.push({ x: x + dx, y: y + dy });
+    const level = this.heightAt(x, y);
+    for (const t of tiles) {
+      if (!this.inBounds(t.x, t.y) || !this.isGround(t.x, t.y)) return fail('That’s water');
+      if (!this.isLand(t.x, t.y)) return fail('Buy this land first');
+      if (this.isPath(t.x, t.y)) return fail('Blocked by a path');
+      if (this.buildingAt(t.x, t.y)) return fail('Blocked by a building');
+      if (this.isBeach(t.x, t.y)) return fail('Not on the beach area');
+      if (this.terrainAt(t.x, t.y) === 'k') return fail('Clear the rocks first');
+      if (this.heightAt(t.x, t.y) !== level) return fail('Needs flat ground');
+    }
+    if (this.accessTiles(tiles).length === 0) return fail('Must touch a path');
+    const cost = w * h * SHELL_TILE;
+    if (this.money < cost) return fail('Not enough coins');
+    return { ok: true, cost };
+  }
+
+  placeMain(x0: number, y0: number, x1: number, y1: number): Result & { building?: Building } {
+    const check = this.canPlaceMain(x0, y0, x1, y1);
+    if (!check.ok) return check;
+    const x = Math.min(x0, x1);
+    const y = Math.min(y0, y1);
+    const w = Math.abs(x1 - x0) + 1;
+    const h = Math.abs(y1 - y0) + 1;
+    const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(w, h), floors: 1 };
+    this.money -= check.cost!;
+    this.buildingsById.set(b.id, b);
+    for (const t of this.tilesOf(b)) {
+      const i = this.idx(t.x, t.y);
+      this.occ[i] = b.id;
+      if (this.terrain[i] === JUNGLE) this.terrain[i] = GRASS;
+    }
+    this.emit();
+    return { ok: true, building: b };
+  }
+
+  /**
+   * Change a Main Building's floor plan: pay for what's added (or get half back for what's
+   * taken out), then bring its wings in line. `keep(kind, units)` can refuse to shrink a wing
+   * (the Sim won't take away rooms guests are staying in).
+   */
+  setInterior(id: number, next: Interior, keep?: (wing: Building, units: number) => string | null): Result & { cost?: number } {
+    const b = this.buildingsById.get(id);
+    if (!b || b.kind !== 'mainBuilding' || !b.size || !b.interior) return fail('No Main Building there');
+    const { w, h } = b.size;
+    const valid = validInterior(w, h, next);
+    if (!valid.ok) return valid;
+    const cost = editCost(w, h, b.interior, next);
+    if (cost > 0 && this.money < cost) return fail('Not enough coins');
+    const s = summarise(next);
+    const want: Array<[BuildingKind, number]> = [
+      ['hotelRooms', s.rooms],
+      ['lobbyDesk', s.reception ? 1 : 0],
+      ['buffetHall', s.seats],
+      ['restrooms', s.wc],
+    ];
+    const wings = this.wingsOf(id);
+    if (keep)
+      for (const [kind, units] of want) {
+        const wing = wings.find((x) => x.kind === kind);
+        const why = wing ? keep(wing, units) : null;
+        if (why) return fail(why);
+      }
+    this.money -= cost;
+    b.interior = { floors: next.floors.map((f) => [...f]) };
+    b.floors = s.floors;
+    for (const [kind, units] of want) {
+      const wing = wings.find((x) => x.kind === kind);
+      if (units > 0 && !wing)
+        this.buildingsById.set(this.nextId, { id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: id, units, condition: b.condition });
+      else if (units > 0 && wing) wing.units = units;
+      else if (wing) this.buildingsById.delete(wing.id);
+    }
+    this.emit();
+    return { ok: true, cost };
+  }
+
   /** Tiles covered by a footprint placed at (x, y). */
   footprintTiles(kind: BuildingKind, x: number, y: number, rot: Rotation): Tile[] {
     const { w, h } = footprint(kind, rot);
@@ -549,6 +678,7 @@ export class World {
     const b = this.buildingsById.get(id);
     if (!b) return fail('No building there');
     if (BUILDINGS[b.kind].fixed) return fail('This one stays where it is');
+    if (BUILDINGS[b.kind].drawn || BUILDINGS[b.kind].component) return fail('Too big to move: bulldoze and redraw it');
     return this.canPlaceBuilding(b.kind, x, y, rot, b);
   }
 
@@ -558,7 +688,7 @@ export class World {
     if (!check.ok) return check;
     const b = this.buildingsById.get(id)!;
     this.money -= this.moveCost(id) + this.buildCost(b.kind, x, y, rot) - BUILDINGS[b.kind].cost;
-    for (const t of this.footprintTiles(b.kind, b.x, b.y, b.rot)) this.occ[this.idx(t.x, t.y)] = 0;
+    for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = 0;
     b.x = x;
     b.y = y;
     b.rot = rot;
@@ -620,7 +750,9 @@ export class World {
   removeBuilding(id: number): Result {
     const b = this.buildingsById.get(id);
     if (!b) return fail('No building there');
-    for (const t of this.footprintTiles(b.kind, b.x, b.y, b.rot)) this.occ[this.idx(t.x, t.y)] = 0;
+    if (b.parentId !== undefined) return fail('Change it in the floor plan');
+    for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = 0;
+    for (const wing of this.wingsOf(id)) this.buildingsById.delete(wing.id);
     this.buildingsById.delete(id);
     this.routesByHub.delete(id);
     this.money += Math.floor(investedIn(b) * DEMOLISH_REFUND);
@@ -744,6 +876,7 @@ export class World {
     if (this.money < cost) return fail('Not enough coins');
     this.money -= cost;
     b.condition = 100;
+    for (const wing of this.wingsOf(id)) wing.condition = 100;
     this.emit();
     return OK;
   }
@@ -755,6 +888,7 @@ export class World {
     const b = this.buildingsById.get(id);
     if (!b) return fail('No building there');
     if (BUILDINGS[b.kind].family !== 'rooms') return fail('Only rooms can be stacked');
+    if (BUILDINGS[b.kind].component) return fail('Add rooms upstairs in the floor plan');
     if (floorsOf(b) >= maxFloors) return fail(`${maxFloors} floors is the limit for now`);
     if (this.money < floorCost(b.kind)) return fail('Not enough coins');
     return OK;
@@ -773,7 +907,7 @@ export class World {
   addElevator(id: number): Result {
     const b = this.buildingsById.get(id);
     if (!b) return fail('No building there');
-    if (BUILDINGS[b.kind].family !== 'rooms') return fail('Only rooms get elevators');
+    if (BUILDINGS[b.kind].family !== 'rooms' || BUILDINGS[b.kind].component) return fail('Only rooms get elevators');
     if (b.elevator) return fail('It already has one');
     if (this.money < ELEVATOR_COST) return fail('Not enough coins');
     this.money -= ELEVATOR_COST;
@@ -819,7 +953,7 @@ export class World {
       for (const t of this.pathTiles())
         if (!reach.has(this.idx(t.x, t.y))) return fail('That would cut paths off from the dock');
       for (const b of this.buildingsById.values())
-        if (BUILDINGS[b.kind].family !== 'decor' && this.accessTiles(this.footprintTiles(b.kind, b.x, b.y, b.rot)).length === 0)
+        if (BUILDINGS[b.kind].family !== 'decor' && this.accessTiles(this.tilesOf(b)).length === 0)
           return fail(`${BUILDINGS[b.kind].name} would lose its path`);
       return OK;
     } finally {
@@ -882,7 +1016,7 @@ export class World {
       day: this.day,
       nextId: this.nextId,
       paths,
-      buildings: this.buildings.map((b) => ({ ...b })),
+      buildings: this.buildings.map((b) => structuredClone(b)),
       routes: this.routes.map((r) => ({ ...r, tiles: r.tiles.map((t) => ({ ...t })) })),
       beach: [...this.beach].flatMap((v, i) => (v ? [i] : [])),
     };
@@ -901,10 +1035,9 @@ export class World {
     this.occ.fill(0);
     this.buildingsById.clear();
     for (const i of s.paths) this.paths[i] = 1;
-    for (const b of s.buildings) {
-      this.buildingsById.set(b.id, { ...b });
-      for (const t of this.footprintTiles(b.kind, b.x, b.y, b.rot)) this.occ[this.idx(t.x, t.y)] = b.id;
-    }
+    for (const b of s.buildings) this.buildingsById.set(b.id, structuredClone(b));
+    // Wings have no tiles of their own: only their Main Building marks the map.
+    for (const b of this.buildingsById.values()) if (b.parentId === undefined) for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = b.id;
     this.routesByHub.clear();
     for (const r of s.routes ?? []) this.routesByHub.set(r.hubId, { ...r, tiles: r.tiles.map((t) => ({ ...t })) });
     this.beach.fill(0);

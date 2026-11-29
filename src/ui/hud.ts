@@ -125,6 +125,11 @@ function peopleIcon(g: Guest): string {
 export type Speed = 0 | 1 | 2 | 4;
 
 const ICONS: Record<TrayItem, string> = {
+  mainBuilding: '<svg viewBox="0 0 32 32"><rect x="4" y="9" width="24" height="19" fill="#fff4e2"/><rect x="3" y="6" width="26" height="4" fill="#e0704f"/><rect x="7" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="7" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="20" width="4" height="8" fill="#3fa7a0"/></svg>',
+  hotelRooms: '',
+  lobbyDesk: '',
+  buffetHall: '',
+  restrooms: '',
   welcomeCenter: '<svg viewBox="0 0 32 32"><rect x="5" y="15" width="22" height="11" fill="#ffe2bd"/><path d="M3 15 L16 7 L29 15Z" fill="#d9b46a"/><rect x="11" y="18" width="10" height="2" fill="#2ec4b6"/><circle cx="8" cy="25" r="2" fill="#ff5fa2"/><circle cx="24" cy="25" r="2" fill="#ff5fa2"/></svg>',
   lifeguardTower: '<svg viewBox="0 0 32 32"><rect x="8" y="16" width="2" height="12" fill="#fff"/><rect x="22" y="16" width="2" height="12" fill="#fff"/><rect x="7" y="10" width="18" height="7" fill="#e64a3d"/><rect x="6" y="9" width="20" height="2" fill="#fff"/><rect x="23" y="3" width="1.5" height="7" fill="#fff"/><path d="M24.5 3 L29 5 L24.5 7Z" fill="#ffd23d"/></svg>',
   changingRooms: '<svg viewBox="0 0 32 32"><rect x="3" y="12" width="8" height="15" fill="#4fc6e8"/><rect x="12" y="12" width="8" height="15" fill="#ff7a59"/><rect x="21" y="12" width="8" height="15" fill="#ffd23d"/><rect x="2" y="10" width="28" height="3" fill="#fff"/></svg>',
@@ -1003,6 +1008,12 @@ export class Hud {
 
   setAffordable(item: TrayItem, ok: boolean): void {
     this.cards.get(item)?.classList.toggle('poor', !ok);
+  }
+
+  /** Hide a card that doesn't apply here (the Main Building on small islands, Pass 8). */
+  setCardHidden(item: TrayItem, hidden: boolean): void {
+    const c = this.cards.get(item);
+    if (c) c.hidden = hidden;
   }
 
   setActive(item: TrayItem | 'demolish' | 'route' | null, canRotate: boolean): void {

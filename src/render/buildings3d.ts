@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BuildingKind } from '../sim/buildings';
 import { Kit, PALETTE as P, cached, type Face } from './kit';
+import { summarise, type Interior } from '../sim/mainBuilding';
 
 /**
  * Building models (Pass 6), composed from the kit so the resort shares one Caribbean look:
@@ -883,6 +884,70 @@ function beachClub(): THREE.Group {
   }
   k.palm(1.3, 0.05, 1.0, -0.2, 0.06);
   k.sign(0.7, 0.14, -0.5, 1.12, -0.32, '#ff5fa2', '#ffd23d');
+  return k.g;
+}
+
+// ---------- the Main Building (Pass 8) ----------
+
+/**
+ * A Main Building from its drawn walls and floor plan: a tall lobby with big windows, a storey
+ * per floor of rooms with balconies, and a roof to suit its size. The entrance (the door cell)
+ * is at the front middle; a reception adds flags, a buffet a striped awning.
+ */
+export function mainBuildingModel(w: number, h: number, int: Interior): THREE.Group {
+  const k = new Kit();
+  const s = summarise(int);
+  const W = w - 0.14;
+  const D = h - 0.14;
+  const lobby = STOREY * 1.25;
+  k.footing(w - 0.02, h - 0.02, FOOT, P.stone);
+  // Ground floor: the lobby, glazed along the front.
+  k.walls(W, lobby, D, '#fff4e2', 0, FOOT, 0);
+  const front = D / 2;
+  const glass = cached({ color: P.window });
+  for (let i = 0; i < w; i++) {
+    const x = -W / 2 + i + 0.5 - 0.07 * (i === 0 ? -1 : i === w - 1 ? 1 : 0);
+    if (i === Math.floor(w / 2)) continue;
+    k.box(0.7, lobby * 0.62, 0.02, glass, x, FOOT + 0.1, front + 0.005);
+    k.box(0.04, lobby * 0.62, 0.03, P.white, x - 0.35, FOOT + 0.1, front + 0.01);
+  }
+  for (let j = 0; j < h; j++) {
+    k.window(-W / 2, FOOT + lobby * 0.5, -D / 2 + j + 0.5, 'left', 0.3, 0.26, P.roofTeal);
+    k.window(W / 2, FOOT + lobby * 0.5, -D / 2 + j + 0.5, 'right', 0.3, 0.26, P.roofTeal);
+  }
+  // The entrance: double doors under a canopy, a sign above.
+  const dx = -W / 2 + Math.floor(w / 2) + 0.5;
+  k.door(dx - 0.13, FOOT, front, 'front', '#3fa7a0', 0.24, 0.46);
+  k.door(dx + 0.13, FOOT, front, 'front', '#3fa7a0', 0.24, 0.46);
+  k.box(0.95, 0.05, 0.5, P.roofTeal, dx, FOOT + 0.56, front + 0.25);
+  for (const sx of [-0.42, 0.42]) k.cyl(0.025, 0.025, 0.56, P.white, dx + sx, FOOT, front + 0.46, 6);
+  k.sign(Math.min(1.4, W * 0.4), 0.16, dx, FOOT + lobby + 0.02, front + 0.03, '#2e86c1', P.white);
+  if (s.buffet) k.awning(Math.min(2.4, W * 0.45), 0.32, FOOT + lobby * 0.78, front, ['#e0704f', P.white], -W / 4, 8);
+  if (s.reception) for (const sx of [-0.7, 0.7]) k.flag(dx + sx, front + 0.6, 1.1, sx < 0 ? '#3fa7a0' : '#e0704f');
+  // Floors of rooms, each with windows all round and a balcony along the front.
+  let top = FOOT + lobby;
+  for (let f = 1; f < s.floors; f++) {
+    k.box(W + 0.06, 0.05, D + 0.06, P.white, 0, top, 0);
+    k.walls(W, STOREY, D, f % 2 ? '#ffe2bd' : '#fff0d8', 0, top, 0);
+    k.windowRow(w, W - 0.3, top + STOREY * 0.55, front, 'front', 0, 0.2, 0.24, P.roofTeal);
+    k.windowRow(w, W - 0.3, top + STOREY * 0.55, -D / 2, 'back', 0, 0.2, 0.24, P.roofTeal);
+    k.windowRow(h, D - 0.3, top + STOREY * 0.55, -W / 2, 'left', 0, 0.2, 0.24, P.roofTeal);
+    k.windowRow(h, D - 0.3, top + STOREY * 0.55, W / 2, 'right', 0, 0.2, 0.24, P.roofTeal);
+    k.box(W - 0.2, 0.04, 0.22, P.white, 0, top, front + 0.11);
+    k.railing(-W / 2 + 0.1, front + 0.22, W / 2 - 0.1, front + 0.22, top + 0.04, P.white, 0.13);
+    top += STOREY;
+  }
+  // The roof: a hip roof on a small building, a flat roof with a terrace on a big one.
+  if (w * h <= 16) k.hip(W + 0.3, D + 0.3, Math.min(0.8, 0.25 * Math.min(w, h)), P.roof, 0, top + 0.03, 0);
+  else {
+    k.flatRoof(W + 0.08, D + 0.08, '#d8cdb8', 0, top, 0, P.white);
+    k.cyl(0.18, 0.18, 0.32, P.metal, W / 2 - 0.5, top + 0.06, -D / 2 + 0.5, 10);
+    k.box(0.5, 0.25, 0.5, '#cfd6dc', -W / 2 + 0.6, top + 0.06, -D / 2 + 0.6);
+    for (let i = 0; i < Math.min(4, w - 2); i++) k.plant(-W / 2 + 1 + i * 0.9, front - 0.3, top + 0.06, i % 2 ? '#ff5fa2' : null);
+    k.parasol(0.4, 0, top + 0.06, P.roofSun, 0.3, 0.55);
+  }
+  k.palm(-W / 2 - 0.05, front + 0.05, 1.1, 0.25);
+  k.palm(W / 2 + 0.05, front + 0.05, 1.0, -0.25);
   return k.g;
 }
 

@@ -108,7 +108,7 @@ export function routeStarts(world: World, hubId: number): Tile[] {
   if (!b) return [];
   const def = activityOf(b.kind);
   if (!def?.route) return [];
-  const fp = world.footprintTiles(b.kind, b.x, b.y, b.rot);
+  const fp = world.tilesOf(b);
   const inside = new Set(fp.map((t) => `${t.x},${t.y}`));
   const out: Tile[] = [];
   for (const t of fp)

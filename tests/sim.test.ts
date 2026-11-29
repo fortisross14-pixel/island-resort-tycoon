@@ -1,3 +1,4 @@
+import { longStays, oneFerry } from './flow';
 import { describe, expect, it } from 'vitest';
 import { PathGraph, UNREACHABLE } from '../src/sim/pathGraph';
 import {
@@ -90,6 +91,7 @@ describe('Sim', () => {
 
   it('brings the ferry at 08:00 and lands day 1 guests', () => {
     const sim = autoSim(starterResort());
+    oneFerry(sim);
     const events: string[] = [];
     sim.on((e) => events.push(e.type));
     runHours(sim, (FERRY_ARRIVES - DAY_START) / 60 - 0.05);
@@ -157,13 +159,13 @@ describe('Sim', () => {
     for (const g of sim.guests) if (g.tile) expect(w.isPath(g.tile.x, g.tile.y)).toBe(true);
   });
 
-  it('parties with no room give up and leave on the ferry, which waits for them', () => {
+  it('parties with no room give up and go home (the ferry or the water taxi)', () => {
     const w = new World();
     for (let y = w.dock.y - 1; y >= w.dock.y - 3; y--) w.placePath(w.dock.x, y);
     const sim = new Sim(w);
+    oneFerry(sim);
     runHours(sim, 2.5);
     expect(sim.queue.length).toBe(arrivalsForDay(1));
-    expect(sim.ferry.phase).toBe('docked'); // past 09:30 but people are still queuing
     runHours(sim, 2);
     expect(sim.today.turnedAway).toBe(arrivalsForDay(1));
     expect(sim.today.departed).toBeGreaterThan(0);
@@ -192,6 +194,7 @@ describe('check-in (M3)', () => {
   it('arrivals queue on the pier until placed by hand', () => {
     const w = starterResort();
     const sim = new Sim(w);
+    oneFerry(sim);
     untilQueued(sim);
     expect(sim.queue).toHaveLength(arrivalsForDay(1));
     expect(sim.queue.every((g) => g.state === 'queued' && g.roomId === null)).toBe(true);
@@ -208,6 +211,7 @@ describe('check-in (M3)', () => {
   it('refuses full rooms, non-rooms and parties already housed', () => {
     const w = starterResort();
     const sim = new Sim(w);
+    oneFerry(sim);
     untilQueued(sim);
     const [a, b, c] = sim.queue;
     const room = w.buildings.find((x) => x.kind === 'basicRooms')!;
@@ -283,6 +287,7 @@ describe('check-in (M3)', () => {
 describe('overnight (regression)', () => {
   it('everyone who went to bed wakes up the next morning', () => {
     const sim = autoSim(starterResort());
+    longStays(sim);
     runHours(sim, 14.5); // to 21:30: plenty of guests in bed
     const asleep = () => sim.guests.filter((g) => g.state === 'inside' && g.timer > 1e8);
     expect(asleep().length).toBeGreaterThan(0);

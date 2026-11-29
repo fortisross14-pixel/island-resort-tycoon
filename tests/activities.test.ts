@@ -163,7 +163,9 @@ describe('the day plan', () => {
       runDays(sim, 8);
       return sim.categoryRating('activities');
     };
-    expect(rating(true)).toBeGreaterThan(rating(false) + 0.3);
+    // Pass 8: with stays of 5–30 nights a guest catches only one or two of the month's slots,
+    // so the gap is smaller than when guests stayed for months.
+    expect(rating(true)).toBeGreaterThan(rating(false) + 0.08);
   });
 
   it('saves the plan, prices and routes', () => {

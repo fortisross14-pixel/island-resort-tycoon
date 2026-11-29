@@ -101,10 +101,10 @@ describe('the Welcome Center (Pass 5)', () => {
     const wc = w.placeWelcomeCenter()!;
     const sim = new Sim(w);
     expect(sim.welcomeCapacity).toBe(WELCOME_LEVELS[0].parties);
-    expect(WELCOME_LEVELS[0].parties).toBe(1);
+    expect(WELCOME_LEVELS[0].parties).toBe(4);
     expect(w.upgrade(wc.id).ok).toBe(true);
     expect(w.money).toBe(2000 - WELCOME_LEVELS[1].cost);
-    expect(sim.welcomeCapacity).toBe(3);
+    expect(sim.welcomeCapacity).toBe(8);
     // The next level costs more than is left.
     expect(w.canUpgrade(wc.id).ok).toBe(false);
   });

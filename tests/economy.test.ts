@@ -76,20 +76,23 @@ describe('the night', () => {
     expect(rate).toBe(roomRateOf(1, 2));
     const housed = sim.guests.filter((g) => g.roomId !== null && !g.leaving);
     const nights = housed.map((g) => g.nightsLeft);
+    const paidBefore = housed.map((g) => (paid.get(g.id) ?? []).length);
     const r = untilNight(sim);
     expect(housed.length).toBeGreaterThan(0);
     let total = 0;
     for (const g of housed) {
       const p = paid.get(g.id) ?? [];
-      // Many nights this month (they came on the morning ferry), each at the capped rate.
-      expect(p.length).toBeGreaterThan(20);
+      // Every night they've stayed so far this month, each at the capped rate.
+      expect(p.length).toBeGreaterThan(0);
       expect(p.length).toBeLessThanOrEqual(30);
       for (const a of p) expect(a).toBe(Math.min(rate, g.budget));
     }
     for (const p of paid.values()) total += p.reduce((s, a) => s + a, 0);
     expect(r.stats.roomIncome).toBe(total);
-    // The stay is counted in months: one month less to go.
-    housed.forEach((g, i) => expect(g.nightsLeft).toBe(nights[i] - 1));
+    // Stays count down night by night (Pass 8): a night less for each night paid.
+    housed.forEach((g, i) => {
+      if (g.roomId !== null) expect(g.nightsLeft).toBe(nights[i] - ((paid.get(g.id) ?? []).length - paidBefore[i]));
+    });
   });
 
   it('parties write reviews when they check out, and the rating follows', () => {
@@ -133,7 +136,8 @@ describe('the night', () => {
     const backpacker = () => sim.queue.find((x) => x.type === 'backpacker');
     for (let i = 0; !backpacker() && i < 100000; i++) sim.step();
     const g = backpacker()!;
-    expect(roomRateOf(1, 4)).toBeGreaterThan(g.budget); // backpackers can't afford Luxury
+    g.budget = roomRateOf(1, 2); // a backpacker who can just afford a Fair price
+    expect(roomRateOf(1, 4)).toBeGreaterThan(g.budget); // ...but not Luxury
     const room = w.buildings.find((b) => b.kind === 'basicRooms')!;
     sim.setRoomRate(1, 0);
     const cheap = sim.match(g, room);

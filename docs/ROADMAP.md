@@ -382,3 +382,40 @@ for signature buildings and animated guests.
   Rooms 3 a night, Standard 6, Garden Bungalows 10, Suites 16; budgets per night to match).
   A month of a full room earns a little more than before (about 1.3×). Island Kitchen's gold
   deadline is now 8 months.
+
+## Pass 8 — The Main Building, a steady flow of guests
+
+**Guests come and go all month.** Stays are 5–30 calendar nights (mostly 8–14; one party in
+ten stays much longer). A month's arrivals come on several ferry runs spread over the month, so
+new parties keep turning up at the pier and wait in the queue: leave them too long while you
+build and they get impatient and go home. Guests check out on their last night, write their
+review and leave on the ferry or, between ferries, a water taxi.
+- Rooms are billed every night: Basic Rooms 6, Standard 11, Garden Bungalows 20, Suites 34
+  (nightly budgets to match). A room sees two or three parties a month.
+- Early on only a few parties come (about five in the first month), and the Welcome Center
+  sets the most it can greet: Hut 4, Kiosk 8, Lodge 14, Pavilion 22, Grand Terminal 32 a month.
+- Guests on short stays catch only one or two of the month's activity slots; activities still
+  lift the rating, by less than before. (Next: sessions more often, so short stays catch more.)
+
+**The Main Building** (the bigger islands: Twin Palms, Far Sands, Old Harbour, and sandbox).
+- Draw its walls with the Main Building card: drag from corner to corner, 3×3 to 8×6 tiles of
+  flat land you own beside a path (150 a tile). One per resort.
+- Tap it to open the floor plan: floor tabs, a palette and a top-down grid (the door at the
+  front middle and the stairs in a back corner stay clear). Tap or drag to paint; each stroke
+  is paid for (taking things out gives half back). Floors above the first cost 100 a tile.
+  - Ground floor: Reception (two tiles; it checks guests in like a Front Desk), Restrooms
+    (free; two guests a tile), and the buffet: tables (four seats each) and food, drinks and
+    dessert stations. It works with a table and a food station; drinks and desserts add
+    variety (a better meal, a little fun) and more stations shorten the wait. Its price is set
+    in the floor plan.
+  - Upper floors (up to 4): Hotel Rooms, two tiles each, Budget class at the Basic Rooms rate,
+    cheaper to build than cabins.
+- Each function is a wing the simulation already knows (a room building, a front desk, a
+  venue), so guests book its rooms and eat at its buffet like anywhere else, walking to its
+  door. Rooms guests are staying in can't be taken out. It wears and is repaired as one.
+
+**Automation** (Welcome Center panel), for bigger resorts:
+- Auto-assign guests: unlocks once 20 guests have been on the island at once; each arrival is
+  placed in their best free room.
+- Auto-hire maintenance: unlocks with more than 10 rooms; each month, if the team is short,
+  the most skilled candidate is hired.

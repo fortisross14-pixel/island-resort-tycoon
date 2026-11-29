@@ -117,7 +117,7 @@ export class AppealMap {
           }
       } else if (cond < 50) {
         // Peeling paint and broken shutters put people off nearby.
-        const fp = w.footprintTiles(b.kind, b.x, b.y, b.rot);
+        const fp = w.tilesOf(b);
         for (const t of fp)
           for (let dy = -2; dy <= 2; dy++)
             for (let dx = -2; dx <= 2; dx++) {

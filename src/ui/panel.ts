@@ -1,7 +1,7 @@
 import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, tripMinutes, type Slot } from '../sim/activities';
 import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, floorCost, ratingOf } from '../sim/buildings';
 import { NEEDS, NEED_LABELS, PRICE_STEPS, VENUES, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
-import { GUEST_TYPES, type Guest, type Sim } from '../sim/sim';
+import { GUEST_TYPES, type Guest, type Sim, AUTO_ASSIGN_GUESTS, AUTO_MAINTENANCE_ROOMS } from '../sim/sim';
 import { WELCOME_LEVELS, conditionOf, floorsOf, type Building } from '../sim/world';
 import { monthYear } from '../sim/calendar';
 
@@ -68,6 +68,12 @@ export class InfoPanel {
       const wopt = t.closest<HTMLElement>('[data-welcome]');
       if (wopt) this.actions.welcome(wopt.dataset.welcome as 'drinks' | 'leis');
       if (t.closest('[data-upgrade]')) this.actions.upgrade(this.subject.id);
+      const auto = t.closest<HTMLInputElement>('[data-auto]');
+      if (auto) {
+        const on = auto.checked;
+        const ok = auto.dataset.auto === 'assign' ? this.sim.setAutoAssign(on) : this.sim.setAutoMaintenance(on);
+        if (!ok) auto.checked = false;
+      }
       const slot = t.closest<HTMLElement>('[data-hubslot]');
       if (slot) this.actions.togglePlan(this.subject.id, slot.dataset.hubslot as Slot);
       const ap = t.closest<HTMLButtonElement>('[data-aprice]');
@@ -221,6 +227,16 @@ export class InfoPanel {
       <div class="hub-slots">${slots}</div>`;
   }
 
+  /** Pass 8: automation for bigger resorts, unlocked as the resort grows. */
+  private automationHtml(): string {
+    const sim = this.sim;
+    const row = (key: 'assign' | 'maintenance', label: string, on: boolean, unlocked: boolean, need: string, what: string) =>
+      `<label class="check ${unlocked ? '' : 'locked'}"><input type="checkbox" data-auto="${key}" ${on ? 'checked' : ''} ${unlocked ? '' : 'disabled'} /> ${label} <small>${unlocked ? what : `🔒 ${need}`}</small></label>`;
+    return `<h4 class="auto-head">Automation</h4>
+      ${row('assign', 'Auto-assign guests', sim.autoCheckIn, sim.autoAssignUnlocked, `at ${AUTO_ASSIGN_GUESTS} guests on the island (best so far ${sim.peakGuests})`, 'each arrival gets their best free room (−10 match)')}
+      ${row('maintenance', 'Auto-hire maintenance', sim.autoMaintenance, sim.autoMaintenanceUnlocked, `with more than ${AUTO_MAINTENANCE_ROOMS} rooms (you have ${sim.totalRooms})`, 'hires a skilled worker when the team is short')}`;
+  }
+
   private serviceHtml(b: Building): string {
     if (b.kind === 'welcomeCenter') {
       const w = this.sim.welcome;
@@ -238,7 +254,8 @@ export class InfoPanel {
         ${next ? `<div class="floor-actions"><button data-upgrade class="${short ? 'urgent' : ''}">Upgrade to ${next.name} · ${next.parties} a month <span>${coin}${next.cost.toLocaleString('en-US')}</span></button></div>` : '<p class="estimate">Fully upgraded.</p>'}
         <p class="estimate">Every party is welcomed here when they get their room.</p>
         ${opt('drinks', 'Free welcome drinks', 3)}${opt('leis', 'Flower necklaces', 2)}
-        <dl><dt>Greeting team</dt><dd>${greeter ? `${greeter.name} (mornings)` : '<span class="warn">Nobody: put an Operations person on the morning greeting shift (Business, People)</span>'}</dd></dl>`;
+        <dl><dt>Greeting team</dt><dd>${greeter ? `${greeter.name} (mornings)` : '<span class="warn">Nobody: put an Operations person on the morning greeting shift (Business, People)</span>'}</dd></dl>
+        ${this.automationHtml()}`;
     }
     if (b.kind === 'lifeguardTower' || b.kind === 'pool') {
       const guard = this.sim.guardAt(b.id);

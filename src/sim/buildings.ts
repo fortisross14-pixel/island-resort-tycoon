@@ -45,6 +45,12 @@ export type BuildingKind =
   | 'beachFoodPost'
   | 'beachClub'
   | 'umbrella'
+  // Pass 8: the Main Building you draw, and the wings its floor plan creates.
+  | 'mainBuilding'
+  | 'hotelRooms'
+  | 'lobbyDesk'
+  | 'buffetHall'
+  | 'restrooms'
   // Decor (Pass 4): small items that make the resort prettier.
   | 'palmTree'
   | 'bench'
@@ -124,6 +130,10 @@ export interface BuildingDef {
   zone?: 'beach' | 'any';
   /** Serves the area around it rather than taking visitors: needs no path of its own. */
   passive?: boolean;
+  /** Pass 8: drawn as a rectangle on the map; its size and floor plan are the player's. */
+  drawn?: boolean;
+  /** Pass 8: a wing inside a Main Building (no tiles of its own, never in the build sheet). */
+  component?: boolean;
 }
 
 /** Inland unless it says otherwise; decor goes anywhere. */
@@ -588,6 +598,77 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     unlock: 2,
     zone: 'beach',
     noisy: true,
+  },
+  // ---------- Pass 8: the Main Building and its wings ----------
+  mainBuilding: {
+    kind: 'mainBuilding',
+    name: 'Main Building',
+    family: 'services',
+    w: 4,
+    h: 3,
+    cost: 0, // priced by its walls and floor plan (mainBuilding.ts)
+    upkeep: 0, // per tile, see Sim.upkeepOf
+    blurb: 'Draw its walls · rooms, buffet, reception inside',
+    quality: 2,
+    unlock: 0,
+    drawn: true,
+  },
+  hotelRooms: {
+    kind: 'hotelRooms',
+    name: 'Hotel Rooms',
+    family: 'rooms',
+    w: 1,
+    h: 1,
+    cost: 0,
+    upkeep: 4, // a room
+    blurb: 'Simple rooms in the Main Building',
+    quality: 1,
+    unlock: 0,
+    component: true,
+    auto: true,
+  },
+  lobbyDesk: {
+    kind: 'lobbyDesk',
+    name: 'Reception',
+    family: 'services',
+    w: 1,
+    h: 1,
+    cost: 0,
+    upkeep: 20,
+    blurb: 'Checks guests in for you',
+    quality: 2,
+    unlock: 0,
+    component: true,
+    auto: true,
+  },
+  buffetHall: {
+    kind: 'buffetHall',
+    name: 'Buffet',
+    family: 'food',
+    w: 1,
+    h: 1,
+    cost: 0,
+    upkeep: 3, // a seat
+    blurb: 'Tables and stations you lay out',
+    quality: 2,
+    unlock: 0,
+    component: true,
+    auto: true,
+  },
+  restrooms: {
+    kind: 'restrooms',
+    name: 'Restrooms',
+    family: 'services',
+    w: 1,
+    h: 1,
+    cost: 0,
+    upkeep: 3, // a tile
+    blurb: 'Free to use',
+    quality: 1,
+    unlock: 0,
+    component: true,
+    auto: true,
+    rating: 'amenities',
   },
   umbrella: decor('umbrella', 'Beach Umbrella', 80, 1, 'Shade on the sand · beach', { appeal: 4, radius: 1, sand: true }),
   palmTree: decor('palmTree', 'Palm Tree', 150, 1, 'Shade and a postcard look', { appeal: 6, radius: 2 }),

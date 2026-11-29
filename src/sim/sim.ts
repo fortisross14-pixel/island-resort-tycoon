@@ -1,4 +1,5 @@
 import { dateText, dayOfMonth, duration } from './calendar';
+import { summarise, type Interior } from './mainBuilding';
 import { BUILDINGS } from './buildings';
 import { AUTO_PENALTY, accessOf, matchScore, roomTier, type Match, type Wish } from './match';
 import {
@@ -12,12 +13,13 @@ import {
   roomRateOf,
   NEEDS,
   STROLL_FUN,
-  VENUES,
   buyChance,
   lowestNeed,
   priceOf,
   type Meters,
   type PriceStep,
+  type VenueDef,
+  VENUES,
 } from './needs';
 import { PathGraph, UNREACHABLE } from './pathGraph';
 import { NODES, OFFICE_POINTS, Research, nodeFor, type ResearchState } from './research';
@@ -82,6 +84,11 @@ export const DAY_END = 23 * 60;
 export const FERRY_ARRIVES = 8 * 60;
 /** Earliest time the ferry leaves; it also waits until everyone waiting has boarded. */
 export const FERRY_LEAVES = 9 * 60 + 30;
+/** Pass 8 automation: guests on the island at once to unlock auto-assign, rooms for auto-hire. */
+export const AUTO_ASSIGN_GUESTS = 20;
+export const AUTO_MAINTENANCE_ROOMS = 10;
+/** How long the ferry stays at the pier on each run (schedule minutes, about two days). */
+export const FERRY_DWELL = 90;
 export const EVENING = 21 * 60;
 export const FERRY_TRAVEL_SECONDS = 6;
 export const UNLOAD_INTERVAL = 0.45;
@@ -100,10 +107,11 @@ export interface GuestTypeDef {
   name: string;
   /** People in the party, [min, max]; they share one room. */
   size: [number, number];
+  /** Nights they usually stay (calendar nights); now and then a party stays up to 30. */
   nights: [number, number];
   /** Budget per calendar night in coins (Pass 6: rooms are billed night by night). */
   budget: [number, number];
-  /** Coins the whole party will spend on the island per day. */
+  /** Coins the whole party will spend on the island in a stay (topped up each month). */
   spend: [number, number];
   /** Room tier their budget expects (1 = Basic Rooms … 4 = Suites). */
   tier: number;
@@ -132,9 +140,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   backpacker: {
     name: 'Backpacker',
     size: [1, 1],
-    nights: [1, 2],
-    budget: [3, 4],
-    spend: [50, 90],
+    nights: [5, 9],
+    budget: [7, 11],
+    spend: [80, 140],
     tier: 1,
     wishPool: ['snacks', 'shortWalk', 'bar'],
     wishCount: [1, 1],
@@ -146,9 +154,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   couple: {
     name: 'Couple',
     size: [2, 2],
-    nights: [2, 4],
-    budget: [6, 10],
-    spend: [160, 250],
+    nights: [7, 13],
+    budget: [15, 24],
+    spend: [240, 380],
     tier: 2,
     wishPool: ['buffet', 'quiet', 'snacks', 'pool'],
     wishCount: [1, 2],
@@ -160,9 +168,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   family: {
     name: 'Family',
     size: [3, 4],
-    nights: [3, 5],
-    budget: [6, 8],
-    spend: [150, 240],
+    nights: [8, 14],
+    budget: [14, 21],
+    spend: [220, 360],
     tier: 2,
     wishPool: ['buffet', 'pool', 'kidsClub', 'shortWalk'],
     wishCount: [1, 2],
@@ -175,9 +183,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   wellness: {
     name: 'Wellness seeker',
     size: [1, 1],
-    nights: [3, 7],
-    budget: [9, 14],
-    spend: [220, 340],
+    nights: [8, 15],
+    budget: [22, 34],
+    spend: [330, 510],
     tier: 3,
     wishPool: ['spa', 'gym', 'quiet'],
     wishCount: [1, 2],
@@ -189,9 +197,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   party: {
     name: 'Party group',
     size: [3, 3],
-    nights: [2, 3],
-    budget: [5, 8],
-    spend: [190, 290],
+    nights: [5, 9],
+    budget: [12, 19],
+    spend: [280, 440],
     tier: 2,
     wishPool: ['bar', 'nightclub'],
     wishCount: [1, 2],
@@ -204,9 +212,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   vip: {
     name: 'VIP',
     size: [2, 2],
-    nights: [2, 3],
-    budget: [18, 26],
-    spend: [450, 700],
+    nights: [8, 16],
+    budget: [45, 65],
+    spend: [680, 1050],
     tier: 4,
     wishPool: ['quiet', 'spa'],
     wishCount: [1, 2],
@@ -219,9 +227,9 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
   business: {
     name: 'Business guest',
     size: [1, 1],
-    nights: [1, 2],
-    budget: [8, 12],
-    spend: [140, 220],
+    nights: [5, 8],
+    budget: [19, 29],
+    spend: [210, 330],
     tier: 3,
     wishPool: ['conference', 'shortWalk', 'gym'],
     wishCount: [1, 2],
@@ -291,7 +299,10 @@ export interface Guest {
   booking?: { hubId: number; slot: Slot; phase: 'signed' | 'going' | 'waiting' | 'out' } | null;
   /** Building id of their room, or null when unhoused. */
   roomId: number | null;
+  /** Calendar nights still to stay (Pass 8: stays are 5–30 nights, mostly 8–14). */
   nightsLeft: number;
+  /** Checked out between ferries: heads for the pier and the water taxi. */
+  departing?: boolean;
   leaving: boolean;
   state: GuestState;
   /** World position (tile units; tile (x,y) centre = x+0.5, y+0.5). */
@@ -322,6 +333,13 @@ export interface Ferry {
   toUnload: number;
   unloadTimer: number;
   cameToday: boolean;
+  /**
+   * Pass 8: the month's runs. The month's arrivals come on several trips spread over the
+   * month (times in schedule minutes), so new parties keep turning up at the pier.
+   */
+  runs?: Array<{ at: number; parties: number }>;
+  runMonth?: number;
+  dockedAt?: number;
 }
 
 export interface DayStats {
@@ -444,6 +462,8 @@ export interface SimSnapshot {
   nextWorkerId: number;
   books: MonthBooks[];
   welcome?: { drinks: boolean; leis: boolean };
+  /** Pass 8: automation switches and the peak crowd that unlocks them. */
+  automation?: { assign: boolean; maintenance: boolean; peak: number };
   /** The day plan, prices per hub, and today's sessions (Pass 4 step 3). */
   plan: PlanEntry[];
   activityPrices: Record<number, PriceStep>;
@@ -498,7 +518,7 @@ const emptyStats = (): DayStats => ({
 /** Parties on a day's ferry: grows with the days and, above all, with the star rating. */
 export function arrivalsForDay(day: number, stars = 2.5): number {
   // Word of mouth: the rating scales the crowd far more than the calendar does.
-  return Math.max(2, Math.min(18, Math.round((3 + day * 0.4) * (0.4 + 0.3 * stars))));
+  return Math.max(2, Math.min(32, Math.round((4 + day * 0.5) * (0.4 + 0.3 * stars))));
 }
 
 /** Share of couples (richer guests) on the ferry, which rises with the rating. */
@@ -559,6 +579,9 @@ export class Sim {
   private nextReviewId = 1;
   /** Front Desk behaviour: place arrivals automatically (scores AUTO_PENALTY lower). */
   autoCheckIn = false;
+  /** Pass 8: the most guests (people) on the island at once, and the automation switches. */
+  peakGuests = 0;
+  autoMaintenance = false;
   readonly paths: PathGraph;
   private rng = new Rng();
   private nextGuestId = 1;
@@ -674,7 +697,89 @@ export class Sim {
 
   /** Rooms in a room building: two per floor. */
   capacity(b: Building): number {
+    if (b.kind === 'hotelRooms') return b.units ?? 0;
     return this.isRoom(b) ? ROOMS_PER_FLOOR * floorsOf(b) : 0;
+  }
+
+  /**
+   * A venue's rules (Pass 8): the catalogue's, except a Main Building's buffet (seats from its
+   * tables, better with drinks and desserts) and restrooms (two guests a tile).
+   */
+  venueDef(b: Building): VenueDef | undefined {
+    const def = VENUES[b.kind];
+    if (!def) return undefined;
+    if (b.kind === 'buffetHall') {
+      const parent = b.parentId !== undefined ? this.building(b.parentId) : undefined;
+      const s = parent?.interior ? summarise(parent.interior) : null;
+      const v = s?.variety ?? 0;
+      const stations = s ? s.food + s.drink + s.dessert : 1;
+      return {
+        ...def,
+        capacity: Math.max(4, b.units ?? 4),
+        gain: def.gain + v * 8,
+        // More stations, a shorter wait for food.
+        service: Math.max(3, def.service - (stations - 1) * 0.6),
+        bonus: (s && s.drink > 0 ? { comfort: 5 + v * 4, fun: 8 } : { comfort: 5 + v * 4 }) as Partial<Meters>,
+      };
+    }
+    if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, (b.units ?? 1) * 2) };
+    return def;
+  }
+
+  // ---------- the Main Building and automation (Pass 8) ----------
+
+  /** Change a Main Building's floor plan; rooms guests are staying in can't be taken out. */
+  editInterior(id: number, next: Interior): { ok: true; cost: number } | { ok: false; reason: string } {
+    const r = this.world.setInterior(id, next, (wing, units) =>
+      wing.kind === 'hotelRooms' && units < this.occupancy(wing.id) ? 'Guests are staying in those rooms' : null,
+    );
+    if (!r.ok) return r;
+    this.stale = true;
+    return { ok: true, cost: r.cost ?? 0 };
+  }
+
+  /** Rooms across the resort (Hotel Rooms count one each). */
+  get totalRooms(): number {
+    return this.world.buildings.reduce((n, b) => n + this.capacity(b), 0);
+  }
+
+  /** Auto-assign unlocks once 20 guests have been on the island at once. */
+  get autoAssignUnlocked(): boolean {
+    return !this.progression || this.peakGuests >= AUTO_ASSIGN_GUESTS;
+  }
+
+  /** Auto-hire maintenance unlocks with more than 10 rooms. */
+  get autoMaintenanceUnlocked(): boolean {
+    return !this.progression || this.totalRooms > AUTO_MAINTENANCE_ROOMS;
+  }
+
+  setAutoAssign(on: boolean): boolean {
+    if (on && !this.autoAssignUnlocked) return false;
+    this.autoCheckIn = on;
+    if (on) this.autoCheckInAll();
+    return true;
+  }
+
+  setAutoMaintenance(on: boolean): boolean {
+    if (on && !this.autoMaintenanceUnlocked) return false;
+    this.autoMaintenance = on;
+    return true;
+  }
+
+  /** Short of maintenance staff with auto-hire on: take on the most skilled candidate. */
+  private autoHire(): void {
+    if (!this.autoMaintenance || this.maintenanceCoverage >= 1) return;
+    const offer = this.offerStaff('maintenance');
+    const best = offer.reduce((bi, c, i) => (c.skill > offer[bi].skill ? i : bi), 0);
+    this.hire('maintenance', best);
+  }
+
+  /** Monthly upkeep: per floor for most buildings, per tile for a Main Building, per unit for its wings. */
+  upkeepOf(b: Building): number {
+    const def = BUILDINGS[b.kind];
+    if (b.kind === 'mainBuilding' && b.size) return b.size.w * b.size.h * floorsOf(b) * 2;
+    if (def.component) return def.upkeep * (b.kind === 'lobbyDesk' ? 1 : (b.units ?? 0));
+    return def.upkeep * floorsOf(b) + (b.elevator ? 20 : 0);
   }
 
   /** Floors a room building may have, which research raises. */
@@ -707,7 +812,7 @@ export class Sim {
 
   /** A Front Desk unlocks auto check-in and makes arrivals wait longer (GDD "Reception / Front Desk"). */
   get hasFrontDesk(): boolean {
-    return this.world.buildings.some((b) => b.kind === 'frontDesk');
+    return this.world.buildings.some((b) => b.kind === 'frontDesk' || b.kind === 'lobbyDesk');
   }
 
   /** Nightly rate per party for a room building. */
@@ -827,6 +932,8 @@ export class Sim {
    */
   private chargeNight(): void {
     const t = this.today;
+    const people = this.guests.reduce((n, g) => n + (g.state !== 'gone' && g.state !== 'boarding' ? g.size : 0), 0);
+    this.peakGuests = Math.max(this.peakGuests, people);
     for (const g of this.guests) {
       const room = g.roomId !== null ? this.building(g.roomId) : undefined;
       if (!room || g.leaving) continue;
@@ -837,7 +944,20 @@ export class Sim {
       line.amount += paid;
       this.monthRooms.set(room.id, line);
       this.emit({ type: 'roomPaid', guestId: g.id, buildingId: room.id, amount: paid });
+      g.nightsLeft--;
+      if (g.nightsLeft <= 0) this.checkOut(g, room);
     }
+  }
+
+  /** The stay is over: the review, then off to the pier (the ferry, or a water taxi). */
+  private checkOut(g: Guest, room: Building): void {
+    this.writeReview(g);
+    g.leaving = true;
+    g.departing = true;
+    g.roomId = null;
+    g.thought = 'Time to go home.';
+    if (g.state === 'inside' && g.insideId === room.id) g.timer = Math.min(g.timer, 0.5);
+    else if (g.state === 'walking' || g.state === 'lounging' || g.state === 'inline') this.plan(g, { kind: 'dock' });
   }
 
   /** 23:00: charge the night's rooms and the day's upkeep, collect reviews, write the report. */
@@ -869,7 +989,6 @@ export class Sim {
         addScore(this.scores(g), 'lodging', 30);
         this.remember(g, room.id, -12, 'the room was overpriced');
       }
-      g.nightsLeft--;
     }
     // The month's room income, night by night (the last night is charged now).
     this.chargeNight();
@@ -884,12 +1003,13 @@ export class Sim {
     const costs: NightLine[] = [];
     for (const b of this.world.buildings) {
       // Each extra floor adds upkeep at the building's rate.
-      const up = BUILDINGS[b.kind].upkeep * floorsOf(b) + (b.elevator ? 20 : 0);
+      const up = this.upkeepOf(b);
       this.world.earn(-up);
       t.upkeep += up;
     }
     if (t.upkeep) costs.push({ buildingId: null, name: 'Upkeep', amount: -t.upkeep, detail: `${this.world.buildings.length} buildings` });
     if (t.welcome) costs.push({ buildingId: this.welcomeCenter?.id ?? null, name: 'Welcome drinks and flowers', amount: -t.welcome, detail: 'for arrivals' });
+    this.autoHire();
     const wages = this.staff.reduce((s, w) => s + w.wage, 0);
     if (wages) {
       this.world.earn(-wages);
@@ -923,16 +1043,13 @@ export class Sim {
 
     // Parties whose stay is over check out in the morning; they write their review tonight.
     let checkingOut = 0;
-    for (const g of this.guests)
-      if (g.roomId !== null && !g.leaving && g.nightsLeft <= 0) {
-        checkingOut++;
-        this.writeReview(g);
-      }
+    // Parties leaving in the first days of next month (they check out on their last night).
+    for (const g of this.guests) if (g.roomId !== null && !g.leaving && g.nightsLeft <= 7) checkingOut++;
 
     const income: NightLine[] = [...roomLines.values()].sort((a, b) => b.amount - a.amount);
     for (const b of this.world.buildings) {
       const v = this.venues[b.id];
-      if (!v || !VENUES[b.kind]) continue;
+      if (!v || !this.venueDef(b)) continue;
       income.push({ buildingId: b.id, name: BUILDINGS[b.kind].name, amount: v.revenueToday, detail: `${v.visitsToday} sold` });
     }
 
@@ -999,11 +1116,16 @@ export class Sim {
     const k = MAINTENANCE_WEAR[this.maintenance] * (1 + (1 - this.maintenanceCoverage) * 1.5);
     for (const b of this.world.buildings) {
       const def = BUILDINGS[b.kind];
+      if (def.component) continue; // a wing wears with its Main Building (below)
       let use = 0;
       if (def.family === 'rooms') use = this.capacity(b) ? this.occupancy(b.id) / this.capacity(b) : 0;
       else if (this.venues[b.id]) use = Math.min(1, this.venues[b.id].visitsToday / 40);
       const wear = (BASE_WEAR[def.family] ?? 1) * (1 + 0.5 * use) * k;
       b.condition = Math.max(0, Math.round((conditionOf(b) - wear) * 10) / 10);
+    }
+    for (const b of this.world.buildings) {
+      const parent = b.parentId !== undefined ? this.building(b.parentId) : undefined;
+      if (parent) b.condition = parent.condition;
     }
     this.appeal.invalidate();
   }
@@ -1420,24 +1542,46 @@ export class Sim {
     this.emit({ type: 'review', review });
   }
 
+  /**
+   * The month's ferry runs (Pass 8): as many parties as want to come, up to what the Welcome
+   * Center can greet, on two to eight trips spread from early in the month to the last week.
+   */
+  private planRuns(): void {
+    const f = this.ferry;
+    f.runMonth = this.day;
+    const total = Math.max(0, Math.min(arrivalsForDay(this.day, this.rating), this.welcomeCapacity));
+    const n = Math.max(1, Math.min(8, Math.ceil(total / 2)));
+    const first = FERRY_ARRIVES;
+    const last = DAY_END - 150;
+    f.runs = [];
+    for (let i = 0; i < n; i++) {
+      const parties = Math.floor(total / n) + (i < total % n ? 1 : 0);
+      if (parties > 0) f.runs.push({ at: first + ((last - first) * i) / Math.max(1, n - 1 || 1), parties });
+    }
+  }
+
   private stepFerry(dt: number): void {
     const f = this.ferry;
     switch (f.phase) {
-      case 'away':
-        if (!f.cameToday && this.minutes >= FERRY_ARRIVES && this.minutes < DAY_END - 60) {
+      case 'away': {
+        if (f.runMonth !== this.day || !f.runs) this.planRuns();
+        const run = f.runs![0];
+        if (run && this.minutes >= run.at && this.minutes < DAY_END - 30) {
+          f.runs!.shift();
           f.phase = 'arriving';
           f.cameToday = true;
           f.t = 0;
           const room = MAX_GUESTS - this.onIsland;
-          // The Welcome Center can only greet so many parties a month (Pass 5).
-          f.toUnload = Math.max(0, Math.min(arrivalsForDay(this.day, this.rating), room, this.welcomeCapacity));
+          f.toUnload = Math.max(0, Math.min(run.parties, room));
           this.emit({ type: 'ferryArriving' });
         }
         return;
+      }
       case 'arriving':
         f.t = Math.min(1, f.t + dt / FERRY_TRAVEL_SECONDS);
         if (f.t >= 1) {
           f.phase = 'docked';
+          f.dockedAt = this.minutes;
           f.unloadTimer = 0.3;
           this.emit({ type: 'ferryDocked', guests: f.toUnload });
         }
@@ -1459,9 +1603,9 @@ export class Sim {
             g.waypoints = [{ x: g.x, z: g.z }, this.berth];
             g.wp = 0;
           }
-        // It also waits while anyone is still queuing for a room, to take them home if they give up.
-        const busy = this.guests.some((g) => g.state === 'boarding' || isUnhoused(g));
-        if (!busy && this.minutes >= FERRY_LEAVES) {
+        // It waits a little while (for anyone giving up, or going home), then sails.
+        const busy = this.guests.some((g) => g.state === 'boarding');
+        if (!busy && this.minutes >= (f.dockedAt ?? 0) + FERRY_DWELL) {
           f.phase = 'leaving';
           this.emit({ type: 'ferryLeft' });
         }
@@ -1507,7 +1651,8 @@ export class Sim {
       declined: [],
       memories: [],
       roomId: null,
-      nightsLeft: this.rng.int(lo, hi),
+      // Most stay a week or two; one party in ten stays much longer (up to 30 nights).
+      nightsLeft: this.rng.next() < 0.1 ? Math.min(30, this.rng.int(hi + 3, hi + 16)) : this.rng.int(lo, hi),
       leaving: false,
       state: 'arriving',
       x: b.x,
@@ -1659,6 +1804,13 @@ export class Sim {
     }
     const goal = g.goal;
     if (!goal) return this.decide(g);
+    if (goal.kind === 'dock' && g.departing && this.ferry.phase !== 'docked') {
+      // Between ferries, a water taxi takes them home.
+      g.state = 'boarding';
+      g.waypoints = [{ x: g.x, z: g.z }, this.berth];
+      g.wp = 0;
+      return;
+    }
     if (goal.kind === 'dock') {
       g.state = 'waiting';
       return;
@@ -1716,7 +1868,7 @@ export class Sim {
 
   /** At a food venue: buy if the price suits them, then get served or join the line. */
   private arriveAtVenue(g: Guest, b: Building): void {
-    const def = VENUES[b.kind];
+    const def = this.venueDef(b);
     if (!def) return this.decide(g);
     const v = this.venue(b.id);
     const price = this.partyPrice(g, b, v);
@@ -1740,7 +1892,7 @@ export class Sim {
   /** What a party pays at a venue: per person, or per child at the Kids' Club. */
   private partyPrice(g: Guest, b: Building, v: Venue): number {
     const each = priceOf(b.kind, v.price);
-    const people = VENUES[b.kind]?.perChild ? Math.max(1, g.size - 2) : g.size;
+    const people = this.venueDef(b)?.perChild ? Math.max(1, g.size - 2) : g.size;
     return each * people;
   }
 
@@ -1755,7 +1907,7 @@ export class Sim {
   }
 
   private serve(g: Guest, b: Building, v: Venue): void {
-    const def = VENUES[b.kind]!;
+    const def = this.venueDef(b)!;
     const price = this.partyPrice(g, b, v);
     const crowded = v.serving + 1 > def.capacity / 2 || v.line.length > 0;
     v.serving++;
@@ -1838,7 +1990,7 @@ export class Sim {
 
   /** A seat came free: serve the next guest in line. */
   private pullLine(b: Building): void {
-    const def = VENUES[b.kind];
+    const def = this.venueDef(b);
     if (!def) return;
     const v = this.venue(b.id);
     while (v.serving < def.capacity && v.line.length) {
@@ -1849,7 +2001,7 @@ export class Sim {
 
   private exitBuilding(g: Guest): void {
     const b = g.insideId !== null ? this.building(g.insideId) : undefined;
-    if (b && VENUES[b.kind]) {
+    if (b && this.venueDef(b)) {
       const v = this.venue(b.id);
       v.serving = Math.max(0, v.serving - 1);
       this.pullLine(b);
@@ -1935,9 +2087,16 @@ export class Sim {
 
   private giveUp(g: Guest): void {
     g.leaving = true;
+    g.departing = true;
     g.satisfaction = 0;
     g.thought = 'We waited ages for a room. Never again!';
     g.state = 'waiting';
+    // No ferry in: the water taxi takes them (Pass 8).
+    if (this.ferry.phase !== 'docked') {
+      g.state = 'boarding';
+      g.waypoints = [{ x: g.x, z: g.z }, this.berth];
+      g.wp = 0;
+    }
     this.today.turnedAway++;
     this.remember(g, null, -20, 'we waited ages on the pier and never got a room');
     // Not everyone who leaves bothers to write a review.
@@ -1990,7 +2149,7 @@ export class Sim {
     const m = g.needs;
 
     for (const b of this.world.buildings) {
-      const def = VENUES[b.kind];
+      const def = this.venueDef(b);
       if (!def || !from || b.id === g.avoid || g.declined.includes(b.id)) continue;
       const key = `b${b.id}`;
       const goals = this.access(b);
@@ -2110,7 +2269,7 @@ export class Sim {
 
   /** A point just inside the building's edge next to the access tile. */
   private doorPoint(b: Building, access: Tile): Point {
-    const tiles = this.world.footprintTiles(b.kind, b.x, b.y, b.rot);
+    const tiles = this.world.tilesOf(b);
     const inside = tiles.find((t) => Math.abs(t.x - access.x) + Math.abs(t.y - access.y) === 1) ?? tiles[0];
     return { x: access.x + 0.5 + (inside.x - access.x) * 0.45, z: access.y + 0.5 + (inside.y - access.y) * 0.45 };
   }
@@ -2121,8 +2280,8 @@ export class Sim {
 
   /** Footprints within `radius` tiles of each other (any direction). */
   private near(a: Building, b: Building, radius: number): boolean {
-    const ta = this.world.footprintTiles(a.kind, a.x, a.y, a.rot);
-    const tb = this.world.footprintTiles(b.kind, b.x, b.y, b.rot);
+    const ta = this.world.tilesOf(a);
+    const tb = this.world.tilesOf(b);
     return ta.some((p) => tb.some((q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) <= radius));
   }
 
@@ -2180,6 +2339,7 @@ export class Sim {
       nextWorkerId: this.nextWorkerId,
       books: structuredClone(this.books),
       welcome: { ...this.welcome },
+      automation: { assign: this.autoCheckIn, maintenance: this.autoMaintenance, peak: this.peakGuests },
       plan: this.dayPlan.map((p) => ({ ...p })),
       activityPrices: { ...this.activityPrices },
       trips: structuredClone(this.trips),
@@ -2212,6 +2372,11 @@ export class Sim {
     this.nextWorkerId = s.nextWorkerId;
     this.books = structuredClone(s.books);
     this.welcome = s.welcome ? { ...s.welcome } : { drinks: false, leis: false };
+    if (s.automation) {
+      this.autoCheckIn = s.automation.assign;
+      this.autoMaintenance = s.automation.maintenance;
+      this.peakGuests = s.automation.peak;
+    }
     this.maintenance = s.maintenance;
     this.dayPlan = s.plan.map((p) => ({ ...p }));
     this.activityPrices = { ...s.activityPrices };
