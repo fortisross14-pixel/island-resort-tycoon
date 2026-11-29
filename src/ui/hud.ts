@@ -48,6 +48,9 @@ export interface HudHandlers {
   onFire(workerId: number): void;
   /** Drop a worker on a shift cell ('shift:<slot>:<task>') or a post ('post:<id>'); null worker = clear it. */
   onAssign(workerId: number | null, target: string): void;
+  /** A worker dragged out of the sheet over the island (null: off it again), and dropped there. */
+  onStaffOverMap(workerId: number | null, x: number, y: number): void;
+  onStaffDropMap(workerId: number, x: number, y: number): void;
   onPeopleRole(role: Role): void;
   /** Toggle a hub's session in a slot, or open the hub (Plan sheet). */
   onPlanToggle(hubId: number, slot: Slot): void;
@@ -68,6 +71,8 @@ export interface HudHandlers {
   onTab(tab: Tab): void;
   onGuestDown(id: number, e: PointerEvent): void;
   onAutoAssign(): void;
+  /** A party in the Staying list was tapped. */
+  onSelectStaying(id: number): void;
   onResearch(id: string): void;
   onGoals(): void;
   onToggleSound(): void;
@@ -300,7 +305,7 @@ export class Hud {
         <button data-new>Islands &amp; research…</button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
-        <p class="keys">Keys: 1–9 build · R rotate · Q/E turn view · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
+        <p class="keys">Keys: WASD move · 1–9 build · R rotate · Q/E turn view · X bulldoze · right click cancels · L land · G guests · Space pause · Ctrl+Z undo</p>
       </div>
       <div class="toast" data-toast role="status" aria-live="polite"></div>
       <div class="banner" data-banner aria-live="polite"></div>
@@ -309,7 +314,7 @@ export class Hud {
         <button class="tool glass" data-rotate aria-label="Rotate (R)" title="Rotate (R)">${UI.rotate}</button>
         <button class="tool glass" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)">${UI.undo}</button>
         <button class="tool glass" data-demolish aria-label="Bulldoze (X)" title="Bulldoze (X): buildings, paths, jungle and rock">${UI.trash}</button>
-        <button class="tool done" data-cancel aria-label="Done (Esc)" title="Done (Esc)">${UI.check}</button>
+        <button class="tool done" data-cancel aria-label="Stop building (Esc or right click)" title="Stop building (Esc or right click)">${UI.close}</button>
       </div>
       <section class="sheet glass" data-sheet hidden>
         <div class="pane" data-pane="build">
@@ -324,6 +329,8 @@ export class Hud {
             <div class="guest-cards" data-guest-cards></div>
             <p class="empty" data-empty>No one is waiting.</p>
           </div>
+          <h4 class="list-head">Staying <small data-staycount></small></h4>
+          <div class="staying" data-staying role="list"></div>
         </div>
         <div class="pane" data-pane="plan" hidden>
           <div class="bviews" role="tablist">
@@ -692,6 +699,29 @@ export class Hud {
     }
   }
 
+  private stayKey = '';
+
+  /** Everyone with a room (Pass 6): who, where, how long and how happy. Tap a row to select. */
+  setStaying(rows: Array<{ guest: Guest; room: string; mood: number }>): void {
+    const key = rows.map((r) => `${r.guest.id}:${r.room}:${r.guest.nightsLeft}:${Math.round(r.mood / 10)}`).join('|');
+    if (key === this.stayKey) return;
+    this.stayKey = key;
+    const el = this.guestPane.querySelector<HTMLElement>('[data-staying]')!;
+    this.guestPane.querySelector('[data-staycount]')!.textContent = rows.length ? `${rows.length} part${rows.length === 1 ? 'y' : 'ies'}` : '';
+    if (!rows.length) {
+      el.innerHTML = '<p class="empty">No one is staying yet.</p>';
+      return;
+    }
+    el.innerHTML = rows
+      .map(({ guest: g, room, mood }) => {
+        const face = mood >= 70 ? '😊' : mood >= 45 ? '🙂' : mood >= 25 ? '😐' : '☹️';
+        const left = `${g.nightsLeft} mo`;
+        return `<button class="stay-row" role="listitem" data-stay="${g.id}"><span class="icon">${peopleIcon(g)}</span><b>${GUEST_TYPES[g.type].name}${g.size > 1 ? ` · ${g.size}` : ''}</b><span class="room">${room}</span><span class="left">${left}</span><span class="mood" title="Happiness ${Math.round(mood)}">${face}</span></button>`;
+      })
+      .join('');
+    for (const b of el.querySelectorAll<HTMLElement>('[data-stay]')) b.addEventListener('click', () => this.handlers.onSelectStaying(Number(b.dataset.stay)));
+  }
+
   setSelectedGuest(id: number | null): void {
     for (const [gid, el] of this.guestEls) el.classList.toggle('active', gid === id);
   }
@@ -703,8 +733,8 @@ export class Hud {
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>n · ${UI.coin}${g.budget}</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
-    const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget}, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>mo · ${UI.coin}${g.budget}/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} month${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);
     b.addEventListener('pointerdown', (e) => {
@@ -918,7 +948,10 @@ export class Hud {
       if (drag.ghost) {
         drag.ghost.style.transform = `translate(${e.clientX - 40}px, ${e.clientY - 24}px)`;
         for (const d of el.querySelectorAll('.drop.over')) d.classList.remove('over');
-        document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]')?.classList.add('over');
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        under?.closest('[data-drop]')?.classList.add('over');
+        // Out over the island: the game says what dropping here would do.
+        h.onStaffOverMap(under instanceof HTMLCanvasElement ? drag.id : null, e.clientX, e.clientY);
       }
     });
     window.addEventListener('pointerup', (e) => {
@@ -932,8 +965,11 @@ export class Hud {
         return;
       }
       d.ghost.remove();
-      const drop = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-drop]');
+      h.onStaffOverMap(null, 0, 0);
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const drop = under?.closest<HTMLElement>('[data-drop]');
       if (drop) h.onAssign(d.id, drop.dataset.drop!);
+      else if (under instanceof HTMLCanvasElement) h.onStaffDropMap(d.id, e.clientX, e.clientY);
     });
   }
 
@@ -975,6 +1011,12 @@ export class Hud {
     this.demolishBtn.hidden = item === 'route';
     this.rotateBtn.hidden = !canRotate;
     this.tools.classList.toggle('show', item !== null);
+    // Drawing a route ends with ✓ (keep it); every other tool stops with ✕.
+    const cancel = this.tools.querySelector<HTMLButtonElement>('[data-cancel]')!;
+    cancel.innerHTML = item === 'route' ? UI.check : UI.close;
+    const label = item === 'route' ? 'Finish the route (Enter)' : 'Stop building (Esc or right click)';
+    cancel.setAttribute('aria-label', label);
+    cancel.title = label;
     if (item && item !== 'demolish' && item !== 'route') this.revealCard(item);
   }
 

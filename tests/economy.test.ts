@@ -62,19 +62,33 @@ describe('the night', () => {
     expect(r.income.reduce((sum, l) => sum + l.amount, 0)).toBe(s.roomIncome + s.spending);
   });
 
-  it('each housed party pays the room rate, capped at its budget', () => {
+  it('each housed party pays the room rate every calendar night, capped at its budget', () => {
     const w = starterResort();
     const sim = gameSim(w);
+    const paid = new Map<number, number[]>();
+    sim.on((e) => {
+      if (e.type === 'roomPaid') paid.set(e.guestId, [...(paid.get(e.guestId) ?? []), e.amount]);
+    });
     // Run to 22:00 and note who is housed, then close the day.
     for (let i = 0; sim.minutes < 22 * 60 && i < 100000; i++) sim.step();
     const room = w.buildings.find((b) => b.kind === 'basicRooms')!;
     const rate = sim.roomRate(room);
     expect(rate).toBe(roomRateOf(1, 2));
     const housed = sim.guests.filter((g) => g.roomId !== null && !g.leaving);
-    const expected = housed.reduce((s, g) => s + Math.min(rate, g.budget), 0);
     const nights = housed.map((g) => g.nightsLeft);
     const r = untilNight(sim);
-    expect(r.stats.roomIncome).toBe(expected);
+    expect(housed.length).toBeGreaterThan(0);
+    let total = 0;
+    for (const g of housed) {
+      const p = paid.get(g.id) ?? [];
+      // Many nights this month (they came on the morning ferry), each at the capped rate.
+      expect(p.length).toBeGreaterThan(20);
+      expect(p.length).toBeLessThanOrEqual(30);
+      for (const a of p) expect(a).toBe(Math.min(rate, g.budget));
+    }
+    for (const p of paid.values()) total += p.reduce((s, a) => s + a, 0);
+    expect(r.stats.roomIncome).toBe(total);
+    // The stay is counted in months: one month less to go.
     housed.forEach((g, i) => expect(g.nightsLeft).toBe(nights[i] - 1));
   });
 

@@ -358,3 +358,27 @@ for signature buildings and animated guests.
   swim-up bar, the Beach Club (round thatched bar, arched cabanas), Water Villas (round
   thatched huts on stilts), the Spa (flared pagoda roofs, a reflecting pool) and a curved
   Beach Bar. They use the same materials and textures as the kit and merge with the resort.
+
+## Pass 7 — Playtest fixes (laptop, rooms, money)
+
+- **Laptop controls** (touch unchanged): WASD or the arrow keys move the view, a right click
+  cancels the tool you're building with, right-drag still pans. On touch the tool cluster's
+  stop button is an ✕ (a ✓ while drawing a route).
+- **Room badges** over every room building: a person per room (filled when someone is staying,
+  an outline when free) and a condition bar underneath (green, amber, red). They keep their
+  size on screen at any zoom.
+- **Money pops**: every calendar night each occupied room building pops its coins, and sales
+  pop as before; pops keep their size on screen.
+- **Drag on the island**: grab a waiting guest's figure and drop it on a room; drag a worker
+  out of Business › People onto a building (a lifeguard onto a pool or tower, operations onto
+  the Welcome Center to greet or onto an activity hub to guide its next free shift).
+- **Coconut Key** is twice the size (48 tiles across): the first missions fit with room to spare.
+- **Guests sheet**: Waiting (the drag cards) and Staying (every party with a room, its room,
+  months left and mood; tap to select).
+- **Beach area** shows gold with an orange rim while you mark it or place beach buildings;
+  sand you could still mark shows faintly.
+- **Room money follows the calendar**: stays are still counted in months (a schedule day is a
+  month), but rooms are billed every calendar night as it passes, at nightly prices (Basic
+  Rooms 3 a night, Standard 6, Garden Bungalows 10, Suites 16; budgets per night to match).
+  A month of a full room earns a little more than before (about 1.3×). Island Kitchen's gold
+  deadline is now 8 months.

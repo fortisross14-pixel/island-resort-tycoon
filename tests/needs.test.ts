@@ -73,8 +73,9 @@ describe('needs and spending', () => {
     runHours(sim, 12);
     expect(fromEvents).toBeGreaterThan(0);
     expect(sim.today.spending).toBe(fromEvents);
-    // Before the night's room charges and upkeep, the resort keeps sales minus supplies.
-    expect(w.money - start).toBe(fromEvents - sim.today.supplies);
+    // Before the night's upkeep, the resort keeps sales minus supplies plus the nights so far
+    // in the rooms (Pass 6: rooms are billed night by night).
+    expect(w.money - start).toBe(fromEvents - sim.today.supplies + sim.today.roomIncome);
     const venueTotal = Object.values(sim.venues).reduce((s, v) => s + v.revenueToday, 0);
     expect(venueTotal).toBe(fromEvents);
   });

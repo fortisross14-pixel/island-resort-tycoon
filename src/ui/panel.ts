@@ -123,7 +123,8 @@ export class InfoPanel {
       : g.leaving
         ? 'Heading home'
         : 'Waiting for a room';
-    const stay = g.leaving ? 'Leaving on the next ferry' : `${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'} left`;
+    // Stays are counted in months (one schedule day is a month); rooms are billed every night.
+    const stay = g.leaving ? 'Leaving on the next ferry' : `${g.nightsLeft} month${g.nightsLeft === 1 ? '' : 's'} left`;
     return `
       <p class="thought">“${g.thought}”</p>
       ${bar(g.satisfaction, `${mood(g.satisfaction)}`)}

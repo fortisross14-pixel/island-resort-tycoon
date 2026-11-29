@@ -48,6 +48,10 @@ export class WorldView {
   private palmsGroup = new THREE.Group();
   private pierGroup = new THREE.Group();
   private forSaleGroup = new THREE.Group();
+  /** The beach area, shown bright while you mark it or place beach buildings (Pass 6). */
+  private beachGroup = new THREE.Group();
+  private beachMode = false;
+  private beachKey = '';
   private landMode = false;
   private landKey = '';
   private palmKey = '';
@@ -81,7 +85,7 @@ export class WorldView {
     private world: World,
   ) {
     const s = stage.scene;
-    s.add(this.terrainGroup, this.palmsGroup, this.pierGroup, this.forSaleGroup);
+    s.add(this.terrainGroup, this.palmsGroup, this.pierGroup, this.forSaleGroup, this.beachGroup);
     s.add(this.pathsGroup, this.staticGroup, this.buildingsGroup, this.highlightGroup, this.marksGroup, this.ghostGroup);
     this.grid.visible = false;
     s.add(this.grid);
@@ -124,6 +128,65 @@ export class WorldView {
   }
 
   /** Show the plots for sale with their price (the Land tool). */
+  setBeachMode(on: boolean): void {
+    this.beachMode = on;
+    this.beachKey = '';
+    this.syncBeach();
+  }
+
+  /** Beach tiles in gold with a bright rim; sand you could still mark, faintly. */
+  private syncBeach(): void {
+    const w = this.world;
+    if (!this.beachMode) {
+      if (this.beachGroup.children.length) {
+        disposeTree(this.beachGroup);
+        clear(this.beachGroup);
+        this.stage.requestRender();
+      }
+      return;
+    }
+    const beach: Tile[] = [];
+    const could: Tile[] = [];
+    for (let y = 0; y < w.size; y++)
+      for (let x = 0; x < w.size; x++) {
+        if (w.isBeach(x, y)) beach.push({ x, y });
+        else if (w.canTagBeach(x, y).ok) could.push({ x, y });
+      }
+    const key = beach.map((t) => t.x + t.y * w.size).join(',') + '|' + could.length;
+    if (key === this.beachKey) return;
+    this.beachKey = key;
+    disposeTree(this.beachGroup);
+    clear(this.beachGroup);
+    const layer = (tiles: Tile[], color: string, opacity: number, size: number, lift: number) => {
+      if (!tiles.length) return;
+      const geos = tiles.map((t) => new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2).translate(t.x + 0.5, tileTop(w, t.x, t.y) + lift, t.y + 0.5));
+      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+      for (const g of geos) g.dispose();
+      m.renderOrder = 4;
+      this.beachGroup.add(m);
+    };
+    layer(could, '#ffffff', 0.22, 0.9, 0.03);
+    layer(beach, '#ffb300', 0.5, 1.0, 0.035);
+    // A bright rim along the edge of the beach area.
+    const set = new Set(beach.map((t) => t.x + t.y * w.size));
+    const rim: number[] = [];
+    for (const t of beach) {
+      const y0 = tileTop(w, t.x, t.y) + 0.045;
+      if (!set.has(t.x + (t.y - 1) * w.size)) rim.push(t.x, y0, t.y, t.x + 1, y0, t.y);
+      if (!set.has(t.x + (t.y + 1) * w.size)) rim.push(t.x, y0, t.y + 1, t.x + 1, y0, t.y + 1);
+      if (!set.has(t.x - 1 + t.y * w.size)) rim.push(t.x, y0, t.y, t.x, y0, t.y + 1);
+      if (!set.has(t.x + 1 + t.y * w.size)) rim.push(t.x + 1, y0, t.y, t.x + 1, y0, t.y + 1);
+    }
+    if (rim.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(rim, 3));
+      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ff7a00', transparent: true, opacity: 0.95, depthWrite: false }));
+      l.renderOrder = 5;
+      this.beachGroup.add(l);
+    }
+    this.stage.requestRender();
+  }
+
   setLandMode(on: boolean): void {
     this.landMode = on;
     this.syncForSale();
@@ -276,6 +339,7 @@ export class WorldView {
   private sync(): void {
     this.syncTerrain();
     if (this.landMode) this.syncForSale();
+    if (this.beachMode) this.syncBeach();
     const w = this.world;
     // Paths: one mesh for the whole network, rebuilt only when the tiles change.
     const tiles = w.pathTiles();

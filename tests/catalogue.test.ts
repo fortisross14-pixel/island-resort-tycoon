@@ -65,7 +65,8 @@ describe('catalogue (Pass 1)', () => {
     expect(sim.venue(pool.id).visitsToday).toBeGreaterThan(0);
     expect(sim.venue(pool.id).revenueToday).toBe(0);
     expect(poolSales).toBe(0);
-    expect(w.money).toBe(start); // no food here, so no income before the night
+    // No food here: the only income so far is the rooms, night by night.
+    expect(w.money).toBe(start + sim.today.roomIncome);
   });
 
   it('fun venues earn money from guests with nothing else to do', () => {

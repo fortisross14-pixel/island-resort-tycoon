@@ -1018,3 +1018,15 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 .view-turn button { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
 .view-turn button .ico { font-size: 20px; }
 .view-turn .mirror .ico { transform: scaleX(-1); }
+
+/* ---------- guests: who is staying (Pass 6) ---------- */
+.list-head { margin: 10px 2px 6px; font-family: var(--display); font-size: 15px; }
+.list-head small { font-family: var(--body); color: var(--ink-2); font-weight: 700; margin-left: 4px; }
+.staying { display: grid; gap: 4px; max-height: 32vh; overflow-y: auto; }
+.stay-row { display: grid; grid-template-columns: 40px 1fr auto auto 26px; align-items: center; gap: 8px; min-height: 44px; padding: 2px 10px 2px 4px; border-radius: 14px; background: rgba(255, 255, 255, 0.75); text-align: left; color: var(--ink); font-size: 14px; }
+.stay-row .icon svg { width: 36px; height: 30px; }
+.stay-row .room { color: var(--ink-2); font-weight: 700; font-size: 13px; }
+.stay-row .left { font-weight: 800; font-size: 13px; color: var(--lagoon); }
+.stay-row .mood { font-size: 18px; text-align: center; }
+.stay-row.active, .stay-row:hover { background: #fff; outline: 2px solid var(--lagoon); }
+@media (max-width: 480px) { .stay-row .room { display: none; } .stay-row { grid-template-columns: 40px 1fr auto 26px; } }

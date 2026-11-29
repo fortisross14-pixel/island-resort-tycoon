@@ -41,7 +41,9 @@ export const ISLANDS: IslandDef[] = [
     id: 'coconutKey',
     name: 'Coconut Key',
     blurb: 'A tiny island: the pier on the west shore, a sheltered cove beach to the south and a jungle hill.',
-    scale: 'tiny',
+    scale: 'small',
+    // Pass 6: twice the drawing, so the first mission has room to build.
+    upscale: 2,
     dock: { x: 6, y: 14 },
     start: ['A'],
     landmarks: [
@@ -589,15 +591,15 @@ const isWaterCode = (c: string) => !isLandCode(c);
  * naturally (plot borders stay straight). Around the dock and each landmark the warp fades out, so those
  * keep exactly the ground they were drawn on.
  */
-export function islandMap(id: string): IslandMap {
-  const cached = mapCache.get(id);
+export function islandMap(id: string, sketch = false): IslandMap {
+  const cached = mapCache.get(sketch ? `${id}:sketch` : id);
   if (cached) return cached;
   const d = islandDef(id);
-  const k = d.upscale ?? 1;
+  const k = sketch ? 1 : (d.upscale ?? 1);
   const n = d.terrain.length;
   if (k === 1) {
     const m: IslandMap = { size: n, terrain: d.terrain, heights: d.heights, plots: d.plots, dock: { ...d.dock }, landmarks: d.landmarks.map((l) => ({ ...l })), upscale: 1 };
-    mapCache.set(id, m);
+    mapCache.set(sketch ? `${id}:sketch` : id, m);
     return m;
   }
   const size = n * k;
@@ -667,10 +669,13 @@ export function islandMap(id: string): IslandMap {
   return m;
 }
 
-/** Turn an island's text layers into the World's layout. */
-export function islandLayout(id: string): Layout {
+/**
+ * Turn an island's text layers into the World's layout. `sketch`: the text map as drawn, without
+ * upscaling (tests that place things on exact tiles of the drawing use it).
+ */
+export function islandLayout(id: string, sketch = false): Layout {
   const d = islandDef(id);
-  const map = islandMap(id);
+  const map = islandMap(id, sketch);
   const size = map.size;
   const letters = [...new Set(map.plots.join('').replace(/\./g, ''))].sort();
   const plots: Plot[] = letters.map((ch) => {

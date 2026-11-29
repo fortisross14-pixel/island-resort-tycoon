@@ -136,7 +136,8 @@ export function lowestNeed(m: Meters): Need {
 // ---------- room rates and costs (M5) ----------
 
 /** Nightly room rate per party at the "Fair" step, by room tier. */
-export const ROOM_BASE_RATE: Record<number, number> = { 1: 70, 2: 130, 3: 220, 4: 360 };
+/** Price of a room per calendar night, by tier (Pass 6: billed night by night, 30 a month). */
+export const ROOM_BASE_RATE: Record<number, number> = { 1: 3, 2: 6, 3: 10, 4: 16 };
 
 export function roomRateOf(tier: number, step: PriceStep): number {
   return Math.round((ROOM_BASE_RATE[tier] ?? 50) * PRICE_STEPS[step].mult);

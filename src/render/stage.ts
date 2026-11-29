@@ -185,6 +185,12 @@ export class Stage {
     this.requestRender();
   }
 
+  /** World units per screen pixel at the current zoom (for labels that keep their size). */
+  unitsPerPixel(): number {
+    const h = this.canvas.clientHeight || window.innerHeight;
+    return (this.camera.top - this.camera.bottom) / this.camera.zoom / h;
+  }
+
   /** Make the default zoom fit an island `tiles` across. */
   setFit(tiles: number): void {
     this.fit = tiles;

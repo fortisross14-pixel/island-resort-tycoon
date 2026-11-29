@@ -1,4 +1,4 @@
-import { dateText, duration } from './calendar';
+import { dateText, dayOfMonth, duration } from './calendar';
 import { BUILDINGS } from './buildings';
 import { AUTO_PENALTY, accessOf, matchScore, roomTier, type Match, type Wish } from './match';
 import {
@@ -101,7 +101,7 @@ export interface GuestTypeDef {
   /** People in the party, [min, max]; they share one room. */
   size: [number, number];
   nights: [number, number];
-  /** Nightly budget in coins. */
+  /** Budget per calendar night in coins (Pass 6: rooms are billed night by night). */
   budget: [number, number];
   /** Coins the whole party will spend on the island per day. */
   spend: [number, number];
@@ -133,7 +133,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Backpacker',
     size: [1, 1],
     nights: [1, 2],
-    budget: [55, 90],
+    budget: [3, 4],
     spend: [50, 90],
     tier: 1,
     wishPool: ['snacks', 'shortWalk', 'bar'],
@@ -147,7 +147,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Couple',
     size: [2, 2],
     nights: [2, 4],
-    budget: [120, 190],
+    budget: [6, 10],
     spend: [160, 250],
     tier: 2,
     wishPool: ['buffet', 'quiet', 'snacks', 'pool'],
@@ -161,7 +161,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Family',
     size: [3, 4],
     nights: [3, 5],
-    budget: [110, 170],
+    budget: [6, 8],
     spend: [150, 240],
     tier: 2,
     wishPool: ['buffet', 'pool', 'kidsClub', 'shortWalk'],
@@ -176,7 +176,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Wellness seeker',
     size: [1, 1],
     nights: [3, 7],
-    budget: [180, 270],
+    budget: [9, 14],
     spend: [220, 340],
     tier: 3,
     wishPool: ['spa', 'gym', 'quiet'],
@@ -190,7 +190,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Party group',
     size: [3, 3],
     nights: [2, 3],
-    budget: [100, 150],
+    budget: [5, 8],
     spend: [190, 290],
     tier: 2,
     wishPool: ['bar', 'nightclub'],
@@ -205,7 +205,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'VIP',
     size: [2, 2],
     nights: [2, 3],
-    budget: [360, 520],
+    budget: [18, 26],
     spend: [450, 700],
     tier: 4,
     wishPool: ['quiet', 'spa'],
@@ -220,7 +220,7 @@ export const GUEST_TYPES: Record<GuestType, GuestTypeDef> = {
     name: 'Business guest',
     size: [1, 1],
     nights: [1, 2],
-    budget: [150, 230],
+    budget: [8, 12],
     spend: [140, 220],
     tier: 3,
     wishPool: ['conference', 'shortWalk', 'gym'],
@@ -477,6 +477,7 @@ export type SimEvent =
   | { type: 'gaveUp'; guestId: number }
   | { type: 'checkedIn'; guestId: number; roomId: number; score: number; auto: boolean }
   | { type: 'purchase'; guestId: number; buildingId: number; amount: number }
+  | { type: 'roomPaid'; guestId: number; buildingId: number; amount: number }
   | { type: 'review'; review: Review }
   | { type: 'night'; report: NightReport }
   | { type: 'researched'; id: string }
@@ -801,17 +802,42 @@ export class Sim {
     if (this.stale) this.reconcile();
     if (this.night) return;
 
+    const dayBefore = dayOfMonth(this.minutes);
     this.minutes += dt * MINUTES_PER_SECOND;
     if (this.minutes >= DAY_END) {
       this.closeDay();
       if (this.night) return;
     }
+    // A calendar night passed: every party in a room pays for it (Pass 6).
+    if (dayOfMonth(this.minutes) > dayBefore) this.chargeNight();
 
     this.stepFerry(dt);
     this.stepActivities();
     for (const g of this.guests) this.stepGuest(g, dt);
     this.campaign?.tick(dt);
     if (this.guests.length > MAX_GUESTS * 2) this.guests = this.guests.filter((g) => g.state !== 'gone');
+  }
+
+  /** Room income so far this month, per room building (the report's lines). */
+  private monthRooms = new Map<number, NightLine>();
+
+  /**
+   * One calendar night (Pass 6): every party in a room pays the nightly rate, capped at its
+   * nightly budget. A month has 30 nights; the stay itself is counted in months.
+   */
+  private chargeNight(): void {
+    const t = this.today;
+    for (const g of this.guests) {
+      const room = g.roomId !== null ? this.building(g.roomId) : undefined;
+      if (!room || g.leaving) continue;
+      const paid = Math.min(this.roomRate(room), g.budget);
+      this.world.earn(paid);
+      t.roomIncome += paid;
+      const line = this.monthRooms.get(room.id) ?? { buildingId: room.id, name: BUILDINGS[room.kind].name, amount: 0, detail: '' };
+      line.amount += paid;
+      this.monthRooms.set(room.id, line);
+      this.emit({ type: 'roomPaid', guestId: g.id, buildingId: room.id, amount: paid });
+    }
   }
 
   /** 23:00: charge the night's rooms and the day's upkeep, collect reviews, write the report. */
@@ -838,20 +864,17 @@ export class Sim {
       const dirty = (1 - this.maintenanceCoverage) * 20;
       if (dirty > 8) this.remember(g, room.id, -6, 'the room wasn’t very clean');
       addScore(this.scores(g), 'lodging', 25 + g.roomScore * 0.75 - wearPenalty(conditionOf(room)) - dirty);
-      const rate = this.roomRate(room);
-      const paid = Math.min(rate, g.budget);
-      if (rate > g.budget) {
+      if (this.roomRate(room) > g.budget) {
         g.satisfaction = Math.max(0, g.satisfaction - 8);
         addScore(this.scores(g), 'lodging', 30);
         this.remember(g, room.id, -12, 'the room was overpriced');
       }
-      this.world.earn(paid);
-      t.roomIncome += paid;
-      const line = roomLines.get(room.id) ?? { buildingId: room.id, name: BUILDINGS[room.kind].name, amount: 0, detail: '' };
-      line.amount += paid;
-      roomLines.set(room.id, line);
       g.nightsLeft--;
     }
+    // The month's room income, night by night (the last night is charged now).
+    this.chargeNight();
+    for (const [id, l] of this.monthRooms) roomLines.set(id, l);
+    this.monthRooms.clear();
     for (const l of roomLines.values()) {
       const n = this.occupancy(l.buildingId!);
       const b = this.building(l.buildingId!)!;
@@ -1465,7 +1488,7 @@ export class Sim {
       id: this.nextGuestId++,
       type,
       size: this.rng.int(...def.size),
-      budget: Math.round(this.rng.range(...def.budget) / 5) * 5,
+      budget: Math.round(this.rng.range(...def.budget)),
       tier: def.tier,
       wishes,
       // A greeting team at the pier keeps people patient a little longer (Pass 5).

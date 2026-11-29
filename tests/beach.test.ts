@@ -23,7 +23,7 @@ function resort(): { w: World; sim: Sim } {
 
 describe('the beach area (Pass 5)', () => {
   it('is tagged on owned sand only, and is free', () => {
-    const w = World.onIsland(islandLayout('coconutKey'), 5000);
+    const w = World.onIsland(islandLayout('coconutKey', true), 5000);
     const d = w.dock;
     const before = w.money;
     expect(w.setBeach(d.x - 1, d.y, true).ok).toBe(true);
@@ -42,7 +42,7 @@ describe('the beach area (Pass 5)', () => {
     expect(w.placeBuilding('lifeguardTower', 10, 16, 0).ok).toBe(true);
     expect(w.placeBuilding('umbrella', 10, 17, 0).ok).toBe(true);
     // A beach no path reaches can't be served yet.
-    const lone = World.onIsland(islandLayout('coconutKey'), 50000);
+    const lone = World.onIsland(islandLayout('coconutKey', true), 50000);
     lone.setBeach(13, 16, true);
     expect(lone.canPlaceBuilding('lifeguardTower', 13, 16, 0)).toEqual({ ok: false, reason: 'Lay a path to the beach first' });
   });
@@ -84,7 +84,7 @@ describe('the beach area (Pass 5)', () => {
 
 describe('the Welcome Center (Pass 5)', () => {
   it('stands next to the pier, and can be neither moved nor bulldozed', () => {
-    const w = World.onIsland(islandLayout('coconutKey'), 13000);
+    const w = World.onIsland(islandLayout('coconutKey', true), 13000);
     const wc = w.placeWelcomeCenter()!;
     expect(wc).toBeTruthy();
     expect(Math.abs(wc.x - w.dock.x) + Math.abs(wc.y - w.dock.y)).toBeLessThanOrEqual(4);
@@ -97,7 +97,7 @@ describe('the Welcome Center (Pass 5)', () => {
   });
 
   it('sets how many parties arrive a month; upgrades raise it', () => {
-    const w = World.onIsland(islandLayout('coconutKey'), 2000);
+    const w = World.onIsland(islandLayout('coconutKey', true), 2000);
     const wc = w.placeWelcomeCenter()!;
     const sim = new Sim(w);
     expect(sim.welcomeCapacity).toBe(WELCOME_LEVELS[0].parties);

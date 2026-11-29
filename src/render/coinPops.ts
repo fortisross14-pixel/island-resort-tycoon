@@ -28,7 +28,8 @@ export class CoinPops {
     const mat = new THREE.SpriteMaterial({ map: this.texture(amount), depthTest: false, transparent: true });
     const sprite = new THREE.Sprite(mat);
     const img = mat.map!.image as HTMLCanvasElement;
-    const h = 0.42;
+    // Readable at any zoom: bigger in world units when zoomed out.
+    const h = Math.max(0.3, this.stage.unitsPerPixel() * 26); // about 26 pixels tall
     sprite.scale.set((h * img.width) / img.height, h, 1);
     sprite.center.set(0.5, 0);
     sprite.renderOrder = 12;

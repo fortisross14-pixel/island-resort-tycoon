@@ -193,7 +193,7 @@ describe('terrain rules', () => {
 
 describe('playing on an island', () => {
   it('runs a first month on Coconut Key: guests arrive, check in and spend', () => {
-    const w = World.onIsland(islandLayout('coconutKey'), 30000);
+    const w = World.onIsland(islandLayout('coconutKey', true), 30000);
     const d = w.dock;
     // A spine north from the dock and a cross path.
     for (let y = d.y - 1; y >= 11; y--) expect(w.placePath(d.x, y).ok).toBe(true);

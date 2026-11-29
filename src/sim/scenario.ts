@@ -114,11 +114,11 @@ export const SCENARIOS: ScenarioDef[] = [
     blurb: 'Coconut Key is small: there is room for one good kitchen. Get guests in, then feed them well.',
     startMoney: 11000,
     days: 24,
-    deadlines: { gold: 10 },
+    deadlines: { gold: 8 },
     medals: {
       bronze: [{ metric: 'foodRevenue', target: 1500, label: 'Earn 1,500 from food' }],
       silver: [{ metric: 'foodRevenue', target: 3500, label: 'Earn 3,500 from food' }],
-      gold: [{ metric: 'foodRevenue', target: 3500, label: 'Earn 3,500 from food within 10 months' }],
+      gold: [{ metric: 'foodRevenue', target: 3500, label: 'Earn 3,500 from food within 8 months' }],
     },
   },
   // ---------- Twin Palms (3 points) ----------

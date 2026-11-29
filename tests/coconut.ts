@@ -29,7 +29,7 @@ export function coconutPaths(w: World): void {
 }
 
 export function coconutWorld(money = 100000, buyAll = false): World {
-  const w = World.onIsland(islandLayout('coconutKey'), money);
+  const w = World.onIsland(islandLayout('coconutKey', true), money);
   if (buyAll) for (const p of w.plots) w.buyPlot(p.id);
   coconutPaths(w);
   return w;

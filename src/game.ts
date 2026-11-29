@@ -1,9 +1,11 @@
-import { BUILDINGS, BUILDING_KINDS, PATH_COST, footprint, type BuildingKind, type Rotation } from './sim/buildings';
+import { BUILDINGS, BUILDING_KINDS, PATH_COST, footprint, zoneOf, type BuildingKind, type Rotation } from './sim/buildings';
 import { History } from './sim/history';
 import { LEVEL_HEIGHT, World, manhattanSteps, type Tile } from './sim/world';
-import { Sim, TICK, type SimEvent } from './sim/sim';
+import { Sim, TICK, type Guest, type SimEvent } from './sim/sim';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
+import { RoomBadges } from './render/roomBadges';
+import { conditionOf } from './sim/world';
 import { FerryView, GuestView } from './render/guestView';
 import { InfoPanel } from './ui/panel';
 import { NightReportView } from './ui/report';
@@ -63,7 +65,21 @@ const AUTOSAVE_SECONDS = 5;
 /** Pointer travel (px) below which a press counts as a tap. */
 const TAP_SLOP = 8;
 
+/** Keys that pan the view, as a screen direction. */
+const PAN_KEYS: Record<string, [number, number]> = {
+  w: [0, -1],
+  arrowup: [0, -1],
+  s: [0, 1],
+  arrowdown: [0, 1],
+  a: [-1, 0],
+  arrowleft: [-1, 0],
+  d: [1, 0],
+  arrowright: [1, 0],
+};
+
 interface Ptr {
+  /** Mouse button that started it (2 = right). */
+  btn?: number;
   x: number;
   y: number;
   sx: number;
@@ -97,6 +113,10 @@ export class Game {
   private guestView: GuestView;
   private ferryView: FerryView;
   private coinPops: CoinPops;
+  private badges: RoomBadges;
+  private badgesAt = 0;
+  /** Room income this frame per building, popped as one coin each (Pass 6). */
+  private roomPops = new Map<number, number>();
   private panel: InfoPanel;
   private report: NightReportView;
   private goals: GoalsView;
@@ -129,6 +149,8 @@ export class Game {
   private hud: Hud;
   private tool: Tool = { type: 'none' };
   private ptrs = new Map<number, Ptr>();
+  /** Pan keys held down (WASD and arrows). */
+  private panKeys = new Set<string>();
   /** Accumulated two-finger twist (radians) towards a quarter turn of the view. */
   private twist = 0;
   /** What the current single-pointer press is doing. */
@@ -163,6 +185,7 @@ export class Game {
     this.ferryView = new FerryView(this.stage, this.sim);
     this.activityView = new ActivityView(this.stage, this.world, this.sim);
     this.coinPops = new CoinPops(this.stage);
+    this.badges = new RoomBadges(this.stage);
     this.hud = new Hud(hudRoot, {
       onMaintenance: (level) => {
         this.sim.maintenance = level;
@@ -216,6 +239,9 @@ export class Game {
       onSpeed: (sp) => this.setSpeed(sp),
       onTab: (tab) => this.setTab(tab),
       onGuestDown: (id, e) => this.onGuestDown(id, e),
+      onSelectStaying: (id) => this.selectGuest(id),
+      onStaffOverMap: (id, x, y) => this.staffOverMap(id, x, y),
+      onStaffDropMap: (id, x, y) => this.staffDropMap(id, x, y),
       onAutoAssign: () => this.autoAssign(),
       onResearch: (id) => this.research(id),
     });
@@ -336,6 +362,7 @@ export class Game {
 
   /** Per animation frame: advance the fixed-tick sim, then move the views. */
   private frame(dt: number): boolean {
+    if (this.panKeys.size) this.panByKeys(dt);
     if (this.speed > 0) {
       this.tickAcc += dt * this.speed;
       let steps = 0;
@@ -353,6 +380,9 @@ export class Game {
     const tripsMoving = this.activityView.update(this.speed > 0 ? dt : 0);
     if (this.tab === 'plan' && performance.now() - this.planRefresh > 500) this.refreshPlan();
     this.ferryView.update(this.speed > 0 ? dt : 0);
+    this.flushRoomPops();
+    this.badges.rescale();
+    if (performance.now() - this.badgesAt > 300) this.refreshBadges();
     // Both must run every frame (|| would skip the view while coins are popping).
     const coinsMoving = this.coinPops.update(dt * Math.max(this.speed, 1));
     const viewMoving = this.view.update(dt);
@@ -365,8 +395,68 @@ export class Game {
     this.refreshResearch();
     const queue = this.sim.queue;
     this.hud.setQueue(queue);
+    if (this.tab === 'guests') this.hud.setStaying(this.stayingRows());
     this.followQueue(queue.length);
     return this.speed > 0 || popping;
+  }
+
+  /** Move the view with the held pan keys: up the screen, down, left and right. */
+  private panByKeys(dt: number): void {
+    let sx = 0;
+    let sy = 0;
+    for (const k of this.panKeys) {
+      sx += PAN_KEYS[k]?.[0] ?? 0;
+      sy += PAN_KEYS[k]?.[1] ?? 0;
+    }
+    if (!sx && !sy) return;
+    const speed = 900 * dt; // screen pixels a second
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    this.stage.panScreen(cx, cy, cx - sx * speed, cy - sy * speed);
+  }
+
+  /** Parties with a room, for the Guests sheet's Staying list. */
+  private stayingRows(): Array<{ guest: Guest; room: string; mood: number }> {
+    const rows: Array<{ guest: Guest; room: string; mood: number }> = [];
+    for (const g of this.sim.guests) {
+      if (g.roomId === null || g.leaving || g.state === 'gone') continue;
+      const b = this.world.buildings.find((x) => x.id === g.roomId);
+      rows.push({ guest: g, room: b ? BUILDINGS[b.kind].name : '', mood: g.satisfaction });
+    }
+    return rows.sort((a, b) => a.guest.nightsLeft - b.guest.nightsLeft || a.guest.id - b.guest.id);
+  }
+
+  /** A night's room money: one coin over each room building that earned it. */
+  private flushRoomPops(): void {
+    if (!this.roomPops.size) return;
+    for (const [id, amount] of this.roomPops) {
+      const b = this.world.buildings.find((x) => x.id === id);
+      if (!b || amount <= 0) continue;
+      const { w, h } = footprint(b.kind, b.rot);
+      this.coinPops.spawn(b.x + w / 2, b.y + h / 2, amount, this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT + 0.4 * ((b.floors ?? 1) - 1));
+    }
+    this.roomPops.clear();
+  }
+
+  /** Room badges (Pass 6): who's staying in each room building and its condition. */
+  private refreshBadges(): void {
+    this.badgesAt = performance.now();
+    this.badges.update(
+      this.world.buildings
+        .filter((b) => this.sim.isRoom(b))
+        .map((b) => {
+          const { w, h } = footprint(b.kind, b.rot);
+          return {
+            id: b.id,
+            x: b.x + w / 2,
+            z: b.y + h / 2,
+            top: this.world.heightAt(b.x, b.y) * LEVEL_HEIGHT + 1.15 + 0.58 * ((b.floors ?? 1) - 1),
+            occupied: this.sim.occupancy(b.id),
+            capacity: this.sim.capacity(b),
+            condition: conditionOf(b),
+          };
+        }),
+    );
   }
 
   /** Day and night: scene lights, glowing windows and the HUD's sky tint. */
@@ -429,6 +519,9 @@ export class Game {
         this.gaveUpToast = now;
         return;
       }
+      case 'roomPaid':
+        this.roomPops.set(e.buildingId, (this.roomPops.get(e.buildingId) ?? 0) + e.amount);
+        return;
       case 'purchase': {
         const b = this.world.buildings.find((x) => x.id === e.buildingId);
         if (!b) return;
@@ -650,6 +743,7 @@ export class Game {
     this.view.hideGhost();
     this.view.setGridVisible(t.type !== 'none');
     this.view.setLandMode(t.type === 'land');
+    this.view.setBeachMode(t.type === 'beach' || (t.type === 'build' && zoneOf(t.kind) === 'beach'));
     const active: TrayItem | 'demolish' | null =
       t.type === 'build'
         ? t.kind
@@ -764,6 +858,47 @@ export class Game {
         .filter((b) => b.kind === 'pool' || b.kind === 'lifeguardTower')
         .map((b) => ({ id: b.id, label: BUILDINGS[b.kind].name, who: sim.guardAt(b.id)?.name ?? null }));
     this.hud.setPeople(data);
+  }
+
+  /** Where a worker dropped on a building would go, or why they can't (Pass 6). */
+  private staffTarget(workerId: number, x: number, y: number): { target: string; label: string } | { reason: string } {
+    const w = this.sim.staff.find((s) => s.id === workerId);
+    const t = this.tileAt(x, y);
+    const b = t ? this.world.buildingAt(t.x, t.y) : undefined;
+    if (!w) return { reason: 'Drop on a building' };
+    if (w.role === 'maintenance') return { reason: 'Maintenance staff look after every building' };
+    if (!b) return { reason: 'Drop on a building' };
+    const name = BUILDINGS[b.kind].name;
+    if (w.role === 'security') {
+      if (b.kind === 'pool' || b.kind === 'lifeguardTower') return { target: `post:${b.id}`, label: `Lifeguard at the ${name}` };
+      return { reason: 'Lifeguards watch a pool or a lifeguard tower' };
+    }
+    if (b.kind === 'welcomeCenter') return { target: 'shift:morning:greet', label: 'Greeting team, mornings' };
+    if (activityOf(b.kind)) {
+      const planned = SLOTS.filter((sl) => this.sim.dayPlan.some((p) => p.hubId === b.id && p.slot === sl));
+      const free = (planned.length ? planned : SLOTS).find((sl) => !w.shifts?.[sl]);
+      if (!free) return { reason: `${w.name} already works every shift` };
+      return { target: `shift:${free}:hub:${b.id}`, label: `Guide at the ${name}, ${SLOT_NAMES[free].toLowerCase()}` };
+    }
+    return { reason: 'Operations staff greet at the Welcome Center or guide activities' };
+  }
+
+  private staffOverMap(workerId: number | null, x: number, y: number): void {
+    if (workerId === null) return this.hud.hideChip();
+    const r = this.staffTarget(workerId, x, y);
+    if ('reason' in r) this.hud.showChip(r.reason, 'info', x, y);
+    else this.hud.showChip(r.label, 'ok', x, y);
+  }
+
+  private staffDropMap(workerId: number, x: number, y: number): void {
+    this.hud.hideChip();
+    const r = this.staffTarget(workerId, x, y);
+    if ('reason' in r) {
+      this.sfx.play('error');
+      return this.hud.toast(r.reason);
+    }
+    this.assignStaff(workerId, r.target);
+    this.hud.toast(r.label, 'good');
   }
 
   private assignStaff(workerId: number | null, target: string): void {
@@ -1268,8 +1403,17 @@ export class Game {
       { passive: false },
     );
 
+    // WASD / arrow keys pan the view (laptops), held for as long as you like.
+    window.addEventListener('keyup', (e) => this.panKeys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => this.panKeys.clear());
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
+      const key = e.key.toLowerCase();
+      if (PAN_KEYS[key] && !e.ctrlKey && !e.metaKey && !this.newGame.open) {
+        e.preventDefault();
+        this.panKeys.add(key);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         return this.undo();
@@ -1315,6 +1459,15 @@ export class Game {
    * Esc: close the topmost layer only, in stacking order — dialogs, popovers, side panels,
    * the selected guest, the active tool, then the sheet. The night report stays until Start day.
    */
+  /** Right click or the ✕ button: stop the current tool (a route in progress is dropped). */
+  private cancelTool(): void {
+    if (this.tool.type === 'route') return this.finishRoute(false);
+    if (this.tool.type !== 'none') {
+      this.setTool({ type: 'none' });
+      this.view.hideGhost();
+    }
+  }
+
   private back(): void {
     if (this.newGame.open) return void this.newGame.cancel();
     if (!this.certificate.hidden) return void (this.certificate.hidden = true);
@@ -1330,7 +1483,7 @@ export class Game {
 
   private onDown(e: PointerEvent, canvas: HTMLCanvasElement): void {
     canvas.setPointerCapture(e.pointerId);
-    this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
+    this.ptrs.set(e.pointerId, { btn: e.button, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
 
     if (this.ptrs.size === 2) {
       // Second finger: switch to pan + pinch and drop whatever the first finger was doing.
@@ -1343,6 +1496,16 @@ export class Game {
     if (this.ptrs.size > 2) return;
 
     const panButton = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2);
+    // Grab a waiting guest on the island and drag them to a room (Pass 6).
+    if (!panButton && this.tool.type === 'none') {
+      const g = this.guestView.pickScreen(e.clientX, e.clientY, this.stage.camera, canvas, e.pointerType === 'mouse' ? 18 : 28);
+      if (g && g.roomId === null && !g.leaving && (g.state === 'queued' || g.state === 'arriving')) {
+        this.ptrs.delete(e.pointerId);
+        canvas.releasePointerCapture(e.pointerId);
+        this.press = 'none';
+        return this.onGuestDown(g.id, e);
+      }
+    }
     if (panButton || this.tool.type === 'none') {
       this.press = 'pan';
       return;
@@ -1439,6 +1602,8 @@ export class Game {
       return;
     }
     if (press === 'pan') {
+      // Laptop: a right click (without dragging) cancels what you're building.
+      if (tap && p.btn === 2 && e.pointerType === 'mouse') return this.cancelTool();
       if (tap && t && this.tool.type === 'none') this.inspect(t, e.clientX, e.clientY);
       return;
     }
