@@ -41,8 +41,9 @@ export class Stage {
     this.scene.background = new THREE.Color('#7fd3e0');
 
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-    // Fixed corner view: looking from the south-east, slightly above 35°.
+    // Corner view: looking from the south-east, slightly above 35° (it turns in quarter steps).
     this.offset = new THREE.Vector3(1, 1.15, 1).normalize().multiplyScalar(60);
+    this.scene.fog = new THREE.Fog('#7fd3e0', 120, 260);
 
     const hemi = new THREE.HemisphereLight('#fff6e0', '#4a8a9a', 1.6);
     this.scene.add(hemi);
@@ -110,6 +111,7 @@ export class Stage {
     this.hemi.groundColor.set(a.ground);
     this.hemi.intensity = a.hemiI;
     (this.scene.background as THREE.Color).set(a.bg);
+    (this.scene.fog as THREE.Fog).color.set(a.bg);
     this.night = a.night;
     // The sun swings from east to west across the day.
     this.placeSun(THREE.MathUtils.clamp((h - 15) / 8, -1, 1));
@@ -122,6 +124,65 @@ export class Stage {
     const dx = -8 * Math.cos(ang) - 12 * Math.sin(ang);
     const dz = 12 * Math.cos(ang) - 8 * Math.sin(ang);
     this.sun.position.set(c.x + dx, 20 - Math.abs(swing) * 6, c.z + dz);
+  }
+
+  // ---------- turning the view (Pass 6) ----------
+
+  /** Quarter turns from the default corner (0–3), and the angle being eased towards it. */
+  private yaw = 0;
+  private yawShown = 0;
+  private turning = false;
+  private turnHooked = false;
+
+  /** Which corner the camera looks from (0 = south-east, as at the start). */
+  get quarter(): number {
+    return ((this.yaw % 4) + 4) % 4;
+  }
+
+  /** Turn the view a quarter round the point it looks at (+1 clockwise, -1 the other way). */
+  turn(dir: 1 | -1, animate = true): void {
+    this.yaw += dir;
+    if (!animate) {
+      this.yawShown = this.yaw;
+      this.applyYaw();
+      return;
+    }
+    this.turning = true;
+    if (this.turnHooked) return;
+    this.turnHooked = true;
+    this.onFrame((dt) => {
+      if (!this.turning) return false;
+      const d = this.yaw - this.yawShown;
+      const step = Math.sign(d) * Math.min(Math.abs(d), Math.max(0.02, Math.abs(d) * 10 * dt));
+      this.yawShown += step;
+      if (Math.abs(this.yaw - this.yawShown) < 0.002) {
+        this.yawShown = this.yaw;
+        this.turning = false;
+      }
+      this.applyYaw();
+      return true;
+    });
+  }
+
+  private applyYaw(): void {
+    const a = (this.yawShown * Math.PI) / 2;
+    const base = new THREE.Vector3(1, 1.15, 1).normalize().multiplyScalar(60);
+    this.offset.set(base.x * Math.cos(a) + base.z * Math.sin(a), base.y, -base.x * Math.sin(a) + base.z * Math.cos(a));
+    this.lookAt(this.target.x, this.target.z);
+  }
+
+  /** A step of `d` tiles towards the camera on the ground (to nudge framing). */
+  towardCamera(d: number): { x: number; z: number } {
+    const h = new THREE.Vector2(this.offset.x, this.offset.z).normalize();
+    return { x: h.x * d, z: h.y * d };
+  }
+
+  /** Haze towards the horizon for an island this size (the island itself stays clear). */
+  setHorizon(size: number): void {
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = 60 + size * 0.55;
+    fog.far = fog.near + 50 + size * 0.5;
+    this.requestRender();
   }
 
   /** Make the default zoom fit an island `tiles` across. */

@@ -129,6 +129,8 @@ export class Game {
   private hud: Hud;
   private tool: Tool = { type: 'none' };
   private ptrs = new Map<number, Ptr>();
+  /** Accumulated two-finger twist (radians) towards a quarter turn of the view. */
+  private twist = 0;
   /** What the current single-pointer press is doing. */
   private press: 'none' | 'tool' | 'pan' | 'gesture' = 'none';
   private stroke: { last: Tile | null; placed: number; firstError: string | null } | null = null;
@@ -177,6 +179,7 @@ export class Game {
       onToggleSound: () => this.applySettings({ ...this.settings, sound: !this.settings.sound }),
       onToggleMotion: () => this.applySettings({ ...this.settings, reduceMotion: !this.settings.reduceMotion }),
       onRotate: () => this.rotate(),
+      onTurnView: (dir) => this.stage.turn(dir, !this.settings.reduceMotion),
       onDemolish: () => this.setTool(this.tool.type === 'demolish' ? { type: 'none' } : { type: 'demolish' }),
       onUndo: () => this.undo(),
       onCancel: () => (this.tool.type === 'route' ? this.finishRoute(true) : this.setTool({ type: 'none' })),
@@ -1285,6 +1288,10 @@ export class Game {
           return this.setTool({ type: 'land' });
         case 'r':
           return this.rotate();
+        case 'q':
+          return this.stage.turn(-1, !this.settings.reduceMotion);
+        case 'e':
+          return this.stage.turn(1, !this.settings.reduceMotion);
         case 'x':
           return this.setTool({ type: 'demolish' });
         case '1':
@@ -1329,6 +1336,7 @@ export class Game {
       // Second finger: switch to pan + pinch and drop whatever the first finger was doing.
       if (this.stroke) this.endStroke();
       this.press = 'gesture';
+      this.twist = 0;
       this.view.hideGhost();
       return;
     }
@@ -1382,6 +1390,15 @@ export class Game {
       const dist = Math.hypot(a2.x - b2.x, a2.y - b2.y);
       this.stage.panScreen(midBefore.x, midBefore.y, mid.x, mid.y);
       if (distBefore > 0) this.stage.zoomAt(dist / distBefore, mid.x, mid.y);
+      // Two-finger twist turns the view a quarter (Pass 6).
+      let da = Math.atan2(b2.y - a2.y, b2.x - a2.x) - Math.atan2(b.y - a.y, b.x - a.x);
+      if (da > Math.PI) da -= Math.PI * 2;
+      if (da < -Math.PI) da += Math.PI * 2;
+      this.twist += da;
+      if (Math.abs(this.twist) > 0.7) {
+        this.stage.turn(this.twist > 0 ? -1 : 1, !this.settings.reduceMotion);
+        this.twist = 0;
+      }
       return;
     }
 

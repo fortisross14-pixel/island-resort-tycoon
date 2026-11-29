@@ -375,7 +375,7 @@ export function pathMesh(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, mat(PALETTE.path));
+  const mesh = new THREE.Mesh(geo, mat(PALETTE.path, 'paving'));
   mesh.receiveShadow = true;
   return mesh;
 }

@@ -25,7 +25,7 @@ are deliberately left rough.
 | Pass 3 | Graphics, visuals and GUI | **Done** (Lagoon Glass) |
 | Pass 4 | Islands, ratings, activities and the campaign | **Done** |
 | Pass 5 | Operations: staff, beach, welcome, moving and bulldozing | **First cut done** |
-| Pass 6 | Look: a building kit and bigger islands | **Step 1 done** |
+| Pass 6 | Look: a building kit, bigger islands, ground, sea and textures | **Steps 1–2 done** |
 
 ---
 
@@ -336,4 +336,18 @@ for signature buildings and animated guests.
   Saves keep the map they were started on. Coconut Key stays tiny (it is the tutorial).
 - The camera zooms out far enough to see a whole big island.
 
-Next: smooth terrain (no box columns), sea and distant islands to the horizon, camera rotation.
+**Step 2 (done): ground, sea, textures and turning the view.**
+- The ground is one mesh (`render/terrain.ts`): each tile keeps a flat top at its level and the
+  gaps between tiles are slopes, so hills roll, cliffs lean (earth-coloured) and beaches run
+  down under the water to a sand bed; deep water falls away to a dark bed. Path stairs sit on
+  the slopes. Surf is traced along the real water line.
+- Textures (`render/textures.ts`) are painted on canvases at start-up (no image files) and
+  mapped by world position, so they need no UVs and survive merging: plaster walls, roof tiles,
+  thatch, planks, cut stone, cobbled paths, and on the ground sand, grass, rock and jungle floor
+  blended per vertex at three scales.
+- The sea is see-through over its bed, with drifting glints; distant islands and sailboats sit
+  on the horizon and the far sea fades into haze that follows the time of day.
+- The view turns in quarter steps: the buttons under the menu, Q / E, or a two-finger twist.
+  Buildings have windows on every side.
+
+Next (step 3): Blender-built signature buildings and animated guests.

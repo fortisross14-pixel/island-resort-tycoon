@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withDetail, type Pattern } from './textures';
 
 /**
  * The building kit (Pass 6): parts that every building is composed from, so the whole resort
@@ -12,11 +13,14 @@ import * as THREE from 'three';
  */
 
 const matCache = new Map<string, THREE.MeshLambertMaterial>();
-export function mat(color: string): THREE.MeshLambertMaterial {
-  let m = matCache.get(color);
+/** The shared flat-shaded material for a colour, optionally with a surface pattern (Pass 6). */
+export function mat(color: string, pattern: Pattern | null = null): THREE.MeshLambertMaterial {
+  const key = pattern ? `${color}|${pattern}` : color;
+  let m = matCache.get(key);
   if (!m) {
     m = new THREE.MeshLambertMaterial({ color, flatShading: true });
-    matCache.set(color, m);
+    if (pattern) withDetail(m, pattern);
+    matCache.set(key, m);
   }
   return m;
 }
@@ -78,10 +82,22 @@ export function water(): THREE.MeshLambertMaterial {
  */
 export class Kit {
   readonly g = new THREE.Group();
+  /** Surface pattern for the parts being added (set by walls, roofs, decks and footings). */
+  private pat: Pattern | null = null;
+
+  private using<T>(p: Pattern | null, f: () => T): T {
+    const prev = this.pat;
+    this.pat = p;
+    try {
+      return f();
+    } finally {
+      this.pat = prev;
+    }
+  }
 
   /** A box standing on y. */
   box(w: number, h: number, d: number, color: string | THREE.Material, x = 0, y = 0, z = 0, ry = 0): THREE.Mesh {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof color === 'string' ? mat(color) : color);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof color === 'string' ? mat(color, this.pat) : color);
     m.position.set(x, y + h / 2, z);
     m.rotation.y = ry;
     m.castShadow = true;
@@ -91,7 +107,7 @@ export class Kit {
   }
 
   cyl(rt: number, rb: number, h: number, color: string, x = 0, y = 0, z = 0, seg = 8): THREE.Mesh {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat(color));
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat(color, this.pat));
     m.position.set(x, y + h / 2, z);
     m.castShadow = true;
     m.receiveShadow = true;
@@ -109,13 +125,14 @@ export class Kit {
 
   /** A stone or wooden footing a little bigger than the walls, with a step at the front. */
   footing(w: number, d: number, h = 0.12, color = PALETTE.stone, z = 0): void {
-    this.box(w, h, d, color, 0, 0, z);
+    // It reaches a little below ground, so it meets a sloping edge without a gap.
+    this.using('stone', () => this.box(w, h + 0.12, d, color, 0, -0.12, z));
     this.box(w + 0.04, 0.025, d + 0.04, PALETTE.stoneDark, 0, h - 0.02, z);
   }
 
   /** Walls of a block, with darker corner trim and a band at the top. */
   walls(w: number, h: number, d: number, color: string, x = 0, y = 0, z = 0, trim = PALETTE.white): void {
-    this.box(w, h, d, color, x, y, z);
+    this.using('plaster', () => this.box(w, h, d, color, x, y, z));
     const t = 0.05;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.box(t, h, t, trim, x + sx * (w / 2 - t / 2 + 0.01), y, z + sz * (d / 2 - t / 2 + 0.01));
     this.box(w + 0.03, 0.05, d + 0.03, trim, x, y + h - 0.05, z);
@@ -134,7 +151,7 @@ export class Kit {
     const tris = [A, B, F, A, F, E, C, D, E, C, E, F, D, A, E, B, C, F, A, D, C, A, C, B];
     geo.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, mat(color));
+    const m = new THREE.Mesh(geo, mat(color, 'tiles'));
     if (alongZ) m.rotation.y = Math.PI / 2;
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -145,9 +162,9 @@ export class Kit {
   }
 
   /** Four-sided hip roof over w×d, with a fascia board. */
-  hip(w: number, d: number, h: number, color: string, x = 0, y = 0, z = 0, fascia: string | null = PALETTE.white): void {
+  hip(w: number, d: number, h: number, color: string, x = 0, y = 0, z = 0, fascia: string | null = PALETTE.white, pattern: Pattern = 'tiles'): void {
     const geo = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4);
-    const m = new THREE.Mesh(geo, mat(color));
+    const m = new THREE.Mesh(geo, mat(color, pattern));
     m.scale.set(w, h, d);
     m.position.set(x, y + h / 2, z);
     m.castShadow = true;
@@ -158,16 +175,16 @@ export class Kit {
 
   /** A thatched roof: two stacked hips in straw tones with a ragged drip edge and a top knot. */
   thatch(w: number, d: number, h: number, x = 0, y = 0, z = 0, light = PALETTE.thatch, dark = PALETTE.thatchDark): void {
-    this.hip(w, d, h * 0.62, dark, x, y, z, null);
-    this.hip(w * 0.72, d * 0.72, h * 0.62, light, x, y + h * 0.38, z, null);
+    this.hip(w, d, h * 0.62, dark, x, y, z, null, 'straw');
+    this.hip(w * 0.72, d * 0.72, h * 0.62, light, x, y + h * 0.38, z, null, 'straw');
     // Drip edge: a thin skirt hanging below the eaves.
-    this.box(w * 0.9, 0.07, d * 0.9, dark, x, y - 0.06, z);
+    this.using('straw', () => this.box(w * 0.9, 0.07, d * 0.9, dark, x, y - 0.06, z));
     this.cyl(0.03, 0.05, 0.12, PALETTE.woodDark, x, y + h - 0.02, z, 5);
   }
 
   /** A flat roof with a low parapet. */
   flatRoof(w: number, d: number, color: string, x = 0, y = 0, z = 0, parapet = PALETTE.white): void {
-    this.box(w, 0.06, d, color, x, y, z);
+    this.using('grain', () => this.box(w, 0.06, d, color, x, y, z));
     const t = 0.05;
     this.box(w, 0.1, t, parapet, x, y, z + d / 2 - t / 2);
     this.box(w, 0.1, t, parapet, x, y, z - d / 2 + t / 2);
@@ -177,7 +194,7 @@ export class Kit {
 
   /** A shed roof sloping down to the front. */
   shed(w: number, d: number, rise: number, color: string, x = 0, y = 0, z = 0): void {
-    const m = this.box(w, 0.06, Math.hypot(d, rise), color, x, y + rise / 2 - 0.03, z);
+    const m = this.using('tiles', () => this.box(w, 0.06, Math.hypot(d, rise), color, x, y + rise / 2 - 0.03, z));
     m.rotation.x = Math.atan2(rise, d);
   }
 
@@ -258,6 +275,10 @@ export class Kit {
 
   /** A wooden deck of planks (stripes) at height y. */
   deck(w: number, d: number, y: number, x = 0, z = 0, color = PALETTE.wood, alongZ = false): void {
+    this.using('planks', () => this.deckBoards(w, d, y, x, z, color, alongZ));
+  }
+
+  private deckBoards(w: number, d: number, y: number, x: number, z: number, color: string, alongZ: boolean): void {
     this.box(w, 0.05, d, PALETTE.woodDark, x, y - 0.05, z);
     const n = Math.max(2, Math.round((alongZ ? w : d) / 0.12));
     for (let i = 0; i < n; i++) {
@@ -393,7 +414,7 @@ export class Kit {
 
   /** Stilts under a raised floor: round posts from the ground (or sea bed) to y. */
   stilts(w: number, d: number, y: number, x = 0, z = 0, every = 0.5): void {
-    this.posts(w, d, y + 0.1, PALETTE.woodDark, x, -0.1, z, every, 0.04);
+    this.using('planks', () => this.posts(w, d, y + 0.1, PALETTE.woodDark, x, -0.1, z, every, 0.04));
   }
 
   /** A pool basin: coping, a tiled rim and water, sunk a little into a deck at height y. */

@@ -1012,3 +1012,9 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 @keyframes spin { to { rotate: 360deg; } }
 @keyframes rise { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes tick { from { transform: scale(0); } to { transform: scale(1); } }
+
+/* ---------- turning the view (Pass 6) ---------- */
+.view-turn { position: absolute; top: calc(env(safe-area-inset-top) + 68px); right: max(var(--gutter), env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.view-turn button { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); }
+.view-turn button .ico { font-size: 20px; }
+.view-turn .mirror .ico { transform: scaleX(-1); }

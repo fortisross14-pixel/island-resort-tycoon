@@ -50,7 +50,8 @@ function storeys(k: Kit, s: Storeys): number {
         k.railing(x - s.w / 2 + 0.05, front + 0.2, x + s.w / 2 - 0.05, front + 0.2, y + 0.04, P.white, 0.13);
       }
     }
-    // Side windows on every floor.
+    // Back and side windows on every floor (the view turns, Pass 6).
+    k.windowRow(Math.max(1, s.windows - 1), s.w - 0.3, y + STOREY * 0.55, s.z - s.d / 2, 'back', x, 0.16, 0.2, s.shutters);
     k.window(x - s.w / 2, y + STOREY * 0.55, s.z, 'left', 0.16, 0.2, s.shutters);
     k.window(x + s.w / 2, y + STOREY * 0.55, s.z, 'right', 0.16, 0.2, s.shutters);
   }

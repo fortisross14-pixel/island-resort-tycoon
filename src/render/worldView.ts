@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { BUILDINGS, footprint, type BuildingKind, type Rotation } from '../sim/buildings';
 import type { Tile, World } from '../sim/world';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildingModel, mat, mergeByMaterial, mergeLayer, pathMesh, stackedModel } from './models';
+import { buildingModel, mergeByMaterial, mergeLayer, pathMesh, stackedModel } from './models';
 import { buildPalms, buildPier, buildTerrain, tileTop } from './terrain';
 import type { Stage } from './stage';
+import { Scenery } from './scenery';
+import { tickWater } from './textures';
 
 export type HighlightTone = 'ok' | 'warn' | 'bad' | 'info';
 
@@ -42,6 +44,7 @@ export class WorldView {
     new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35 }),
   );
   private terrainGroup = new THREE.Group();
+  private scenery: Scenery | null = null;
   private palmsGroup = new THREE.Group();
   private pierGroup = new THREE.Group();
   private forSaleGroup = new THREE.Group();
@@ -78,7 +81,6 @@ export class WorldView {
     private world: World,
   ) {
     const s = stage.scene;
-    this.buildEnvironment();
     s.add(this.terrainGroup, this.palmsGroup, this.pierGroup, this.forSaleGroup);
     s.add(this.pathsGroup, this.staticGroup, this.buildingsGroup, this.highlightGroup, this.marksGroup, this.ghostGroup);
     this.grid.visible = false;
@@ -93,7 +95,9 @@ export class WorldView {
     const w = this.world;
     const key = `${w.layout.id ?? 'square'}:${w.size}`;
     if (key === this.islandKey) return;
+    const resized = !this.islandKey.endsWith(`:${w.size}`);
     this.islandKey = key;
+    if (resized) this.buildEnvironment();
     this.stage.setBounds(-2, w.size + 2, -2, w.size + 3);
     this.stage.setShadowArea(w.size / 2, w.size / 2, w.size / 2 + 3);
   }
@@ -109,8 +113,8 @@ export class WorldView {
     const margin = this.world.layout.terrain ? 4 : 0;
     this.stage.setFit(Math.max(x1 - x0, y1 - y0) + margin);
     // Aim a little towards the camera so the island sits above the build tray.
-    const lift = window.innerWidth < window.innerHeight ? 2.6 : 1;
-    this.stage.lookAt((x0 + x1) / 2 + lift, (y0 + y1) / 2 + lift);
+    const lift = this.stage.towardCamera((window.innerWidth < window.innerHeight ? 2.6 : 1) * Math.SQRT2);
+    this.stage.lookAt((x0 + x1) / 2 + lift.x, (y0 + y1) / 2 + lift.z);
   }
 
   setGridVisible(v: boolean): void {
@@ -127,6 +131,9 @@ export class WorldView {
 
   /** Per frame: placement effects. Returns true while animating. */
   update(dt: number): boolean {
+    // Ripples and boats move whenever the scene redraws; they don't force a redraw.
+    tickWater(dt);
+    this.scenery?.update(dt);
     return this.updateEffects(dt);
   }
 
@@ -176,11 +183,15 @@ export class WorldView {
 
   // ---------- scenery ----------
 
+  /** The sea, the sea bed and the horizon (rebuilt when the island's size changes). */
   private buildEnvironment(): void {
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2), mat('#3cb3c8'));
-    sea.position.set(this.world.size / 2, -0.42, this.world.size / 2);
-    sea.receiveShadow = true;
-    this.stage.scene.add(sea);
+    if (this.scenery) {
+      this.stage.scene.remove(this.scenery.group);
+      disposeTree(this.scenery.group);
+    }
+    this.scenery = new Scenery(this.world.size);
+    this.stage.scene.add(this.scenery.group);
+    this.stage.setHorizon(this.world.size);
   }
 
   /** Rebuild the island when its terrain or the land you own changes. */

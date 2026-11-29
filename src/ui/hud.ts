@@ -58,6 +58,8 @@ export interface HudHandlers {
   /** A card chosen from the keyboard (no drag). */
   onTraySelect(item: TrayItem): void;
   onRotate(): void;
+  /** Turn the camera a quarter (Pass 6): -1 anticlockwise, +1 clockwise. */
+  onTurnView(dir: 1 | -1): void;
   onDemolish(): void;
   onUndo(): void;
   onCancel(): void;
@@ -284,6 +286,10 @@ export class Hud {
         </div>
         <button class="chip glass round" data-menu aria-label="Menu" aria-expanded="false">${UI.menu}</button>
       </header>
+      <div class="view-turn" role="group" aria-label="Turn the view">
+        <button class="glass" data-turn="-1" aria-label="Turn view left (Q)" title="Turn view left (Q)">${UI.rotate}</button>
+        <button class="glass mirror" data-turn="1" aria-label="Turn view right (E)" title="Turn view right (E)">${UI.rotate}</button>
+      </div>
       <div class="menu-pop ratings-pop glass" data-ratingspop hidden>
         <div class="rating-rows" data-ratingrows></div>
         <p class="keys">Average of the last 50 reviews. Each guest type weighs the four differently.</p>
@@ -294,7 +300,7 @@ export class Hud {
         <button data-new>Islands &amp; research…</button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
-        <p class="keys">Keys: 1–9 build · R rotate · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
+        <p class="keys">Keys: 1–9 build · R rotate · Q/E turn view · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
       </div>
       <div class="toast" data-toast role="status" aria-live="polite"></div>
       <div class="banner" data-banner aria-live="polite"></div>
@@ -416,6 +422,7 @@ export class Hud {
     q('[data-sound]').addEventListener('click', () => h.onToggleSound());
     q('[data-motion]').addEventListener('click', () => h.onToggleMotion());
     this.rotateBtn.addEventListener('click', () => h.onRotate());
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>('[data-turn]')) b.addEventListener('click', () => h.onTurnView(Number(b.dataset.turn) as 1 | -1));
     this.demolishBtn.addEventListener('click', () => h.onDemolish());
     this.undoBtn.addEventListener('click', () => h.onUndo());
     q('[data-cancel]').addEventListener('click', () => h.onCancel());
