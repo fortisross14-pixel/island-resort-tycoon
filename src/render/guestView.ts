@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { walkHeight } from './terrain';
 import { MAX_GUESTS, isMoving, isVisible, type Guest, type Sim } from '../sim/sim';
 import { mat } from './models';
+import { clipFrames, guestFigures, guestMesh, type GuestClip, type GuestFigure } from './guestModels';
 import type { Stage } from './stage';
 
 const SHIRTS: Record<Guest['type'], string[]> = {
@@ -22,22 +23,28 @@ const PARTY_OFFSETS: Array<[number, number]> = [
   [0.06, 0.32],
 ];
 const SKIN = ['#f4cfa8', '#d9a47a', '#a8724c', '#7a4f33'];
+const BOTTOMS = ['#3f6fb5', '#2e2d3a', '#e8dcc0', '#c0392b', '#2ec4b6', '#7a5534', '#ffffff'];
+const HAIRS = ['#2a1d15', '#5a3a22', '#b88a4a', '#e8d08a', '#1a1a1a', '#8a3a22'];
 
 /**
- * Guests as two instanced meshes (body + head), so ~200 walkers cost two draw calls.
- * Positions are interpolated between sim ticks for smooth motion at any speed.
+ * Guests as Blender-built figures (Pass 6 step 3): three outfits, each one instanced mesh with
+ * baked animation (idle, walk, lounge), so a crowd costs three draw calls. Each guest faces
+ * where they walk and keeps their own skin, clothes and hair. Positions are interpolated
+ * between sim ticks for smooth motion at any speed.
  */
 export class GuestView {
-  private bodies: THREE.InstancedMesh;
-  private heads: THREE.InstancedMesh;
+  private crowds: Array<{ fig: GuestFigure; mesh: THREE.InstancedMesh; n: number }> = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private s = new THREE.Vector3(1, 1, 1);
   private p = new THREE.Vector3();
   private c = new THREE.Color();
+  private up = new THREE.Vector3(0, 1, 0);
   private time = 0;
   private ring: THREE.Mesh;
   private selected: number | null = null;
+  /** Which way each party last faced (radians about y). */
+  private facing = new Map<number, number>();
 
   constructor(
     stage: Stage,
@@ -50,20 +57,10 @@ export class GuestView {
     this.ring.renderOrder = 3;
     this.ring.visible = false;
     stage.scene.add(this.ring);
-    // Chunky and a little oversized so guests read clearly at phone zoom.
-    const bodyGeo = new THREE.CylinderGeometry(0.09, 0.13, 0.38, 6);
-    bodyGeo.translate(0, 0.19, 0);
-    const headGeo = new THREE.IcosahedronGeometry(0.1, 0);
-    headGeo.translate(0, 0.48, 0);
-    // Up to two people per party.
-    this.bodies = new THREE.InstancedMesh(bodyGeo, mat('#ffffff'), MAX_GUESTS * 4);
-    this.heads = new THREE.InstancedMesh(headGeo, mat('#ffffff'), MAX_GUESTS * 4);
-    for (const im of [this.bodies, this.heads]) {
-      im.count = 0;
-      im.castShadow = true;
-      im.frustumCulled = false;
-      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      stage.scene.add(im);
+    for (const fig of guestFigures()) {
+      const mesh = guestMesh(fig, MAX_GUESTS * 4);
+      stage.scene.add(mesh);
+      this.crowds.push({ fig, mesh, n: 0 });
     }
   }
 
@@ -75,40 +72,64 @@ export class GuestView {
   /** alpha = fraction of the way from the previous tick to the current one. */
   update(alpha: number, dtReal: number): void {
     this.time += dtReal;
-    let i = 0;
     this.ring.visible = false;
+    if (!this.crowds.length) return;
+    for (const c of this.crowds) c.n = 0;
+    const seen = new Set<number>();
     for (const g of this.sim.guests) {
-      if (!isVisible(g) || i > MAX_GUESTS * 4 - g.size) continue;
+      if (!isVisible(g)) continue;
+      seen.add(g.id);
       const [ox, oz] = offset(g);
       const x = g.px + (g.x - g.px) * alpha + ox;
       const z = g.pz + (g.z - g.pz) * alpha + oz;
       const moving = isMoving(g);
+      // Face the way they're going; keep the last heading when they stop.
+      const dx = g.x - g.px;
+      const dz = g.z - g.pz;
+      let yaw = this.facing.get(g.id) ?? (g.look % 8) * (Math.PI / 4);
+      if (dx * dx + dz * dz > 1e-6) yaw = Math.atan2(dx, dz);
+      this.facing.set(g.id, yaw);
+      this.q.setFromAxisAngle(this.up, yaw);
+      const clip: GuestClip = g.state === 'lounging' ? 'lounge' : moving ? 'walk' : 'idle';
       const shirts = SHIRTS[g.type];
       for (let k = 0; k < g.size; k++) {
         // The rest of the party walks a step beside the first; children are smaller.
         const [ox2, oz2] = PARTY_OFFSETS[k % PARTY_OFFSETS.length];
         const child = g.type === 'family' && k >= 2;
-        const bob = moving ? Math.abs(Math.sin(this.time * 9 + g.look + k * 1.3)) * 0.05 : 0;
-        this.p.set(x + ox2, walkHeight(this.sim.world, x + ox2, z + oz2) + 0.02 + bob, z + oz2);
-        const sc = child ? 0.68 : 1;
+        const seed = g.look * 7 + k * 13 + g.id;
+        const crowd = this.crowds[seed % this.crowds.length];
+        if (crowd.n >= MAX_GUESTS * 4) continue;
+        const i = crowd.n++;
+        this.p.set(x + ox2, walkHeight(this.sim.world, x + ox2, z + oz2) + 0.01, z + oz2);
+        const sc = child ? 0.7 : 1;
         this.s.set(sc, sc, sc);
         this.m.compose(this.p, this.q, this.s);
-        this.bodies.setMatrixAt(i, this.m);
-        this.heads.setMatrixAt(i, this.m);
-        this.bodies.setColorAt(i, this.c.set(shirts[(g.look + k) % shirts.length]));
-        this.heads.setColorAt(i, this.c.set(SKIN[(g.look + k * 2) % SKIN.length]));
-        i++;
+        crowd.mesh.setMatrixAt(i, this.m);
+        const geo = crowd.mesh.geometry;
+        const rate = clip === 'walk' ? (child ? 2.2 : 1.7) : clip === 'idle' ? 0.25 : 0.2;
+        const [fa, fb, ft] = clipFrames(crowd.fig, clip, this.time + (seed % 17) * 0.13, rate);
+        (geo.attributes.iAnim as THREE.InstancedBufferAttribute).setXYZ(i, fa, fb, ft);
+        this.setColour(geo, 'iTop', i, shirts[(g.look + k) % shirts.length]);
+        this.setColour(geo, 'iSkin', i, SKIN[(g.look + k * 2) % SKIN.length]);
+        this.setColour(geo, 'iBottom', i, BOTTOMS[(seed >> 1) % BOTTOMS.length]);
+        this.setColour(geo, 'iHair', i, HAIRS[(seed >> 2) % HAIRS.length]);
       }
       if (g.id === this.selected) {
         this.ring.visible = true;
         this.ring.position.set(x + (g.size - 1) * 0.1, walkHeight(this.sim.world, x, z) + 0.06, z + (g.size - 1) * 0.06);
       }
     }
-    for (const im of [this.bodies, this.heads]) {
-      im.count = i;
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    for (const id of [...this.facing.keys()]) if (!seen.has(id)) this.facing.delete(id);
+    for (const c of this.crowds) {
+      c.mesh.count = c.n;
+      c.mesh.instanceMatrix.needsUpdate = true;
+      for (const a of ['iAnim', 'iTop', 'iSkin', 'iBottom', 'iHair']) (c.mesh.geometry.attributes[a] as THREE.InstancedBufferAttribute).needsUpdate = true;
     }
+  }
+
+  private setColour(geo: THREE.BufferGeometry, name: string, i: number, hex: string): void {
+    this.c.set(hex);
+    (geo.attributes[name] as THREE.InstancedBufferAttribute).setXYZ(i, this.c.r, this.c.g, this.c.b);
   }
 
   /** Guest drawn nearest a screen point, within reach in CSS pixels (for tap-to-inspect). */

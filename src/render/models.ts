@@ -11,6 +11,7 @@ import type { BuildingKind } from '../sim/buildings';
 export { mat, PALETTE } from './kit';
 import { mat, PALETTE, palmModel } from './kit';
 import { KIT_MODELS, ROOM_MODELS } from './buildings3d';
+import { blenderModel } from './blenderModels';
 
 function box(w: number, h: number, d: number, color: string, x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
@@ -255,6 +256,11 @@ export function buildingModel(kind: BuildingKind, level = 1): THREE.Group {
 
 /** A building with its floors (room buildings grow upwards) and elevator. */
 export function stackedModel(kind: BuildingKind, floors: number, elevator: boolean, level = 1): THREE.Group {
+  // Signature buildings built in Blender (Pass 6 step 3); room buildings only at one floor.
+  if (floors <= 1 && !elevator) {
+    const b = blenderModel(kind);
+    if (b) return b;
+  }
   const room = ROOM_MODELS[kind];
   if (room) return room(Math.max(1, floors), elevator);
   const built = KIT_MODELS[kind];

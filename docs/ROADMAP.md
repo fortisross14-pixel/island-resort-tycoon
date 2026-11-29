@@ -25,7 +25,7 @@ are deliberately left rough.
 | Pass 3 | Graphics, visuals and GUI | **Done** (Lagoon Glass) |
 | Pass 4 | Islands, ratings, activities and the campaign | **Done** |
 | Pass 5 | Operations: staff, beach, welcome, moving and bulldozing | **First cut done** |
-| Pass 6 | Look: a building kit, bigger islands, ground, sea and textures | **Steps 1–2 done** |
+| Pass 6 | Look: a building kit, bigger islands, ground, sea, textures, Blender models | **Done** |
 
 ---
 
@@ -350,4 +350,11 @@ for signature buildings and animated guests.
 - The view turns in quarter steps: the buttons under the menu, Q / E, or a two-finger twist.
   Buildings have windows on every side.
 
-Next (step 3): Blender-built signature buildings and animated guests.
+**Step 3 (done): Blender models** (see `docs/MODELS.md`).
+- Guests are Blender-built figures in three outfits (shorts, sundress, straw hat), rigged and
+  baked with idle, walk and lounge clips. Each outfit is one instanced draw; every guest has
+  their own skin, clothes and hair, faces where they walk and sits back on the sand to lounge.
+- Signature buildings built in Blender: a freeform lagoon Pool with a rock waterfall and a
+  swim-up bar, the Beach Club (round thatched bar, arched cabanas), Water Villas (round
+  thatched huts on stilts), the Spa (flared pagoda roofs, a reflecting pool) and a curved
+  Beach Bar. They use the same materials and textures as the kit and merge with the resort.
