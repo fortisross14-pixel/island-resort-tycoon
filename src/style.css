@@ -433,9 +433,9 @@ button:disabled { cursor: default; opacity: 0.4; }
 .tier-col { flex: none; display: grid; grid-template-rows: auto 1fr; gap: 4px; }
 .tier-col h5 { margin: 0 0 0 4px; font-family: var(--display); font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .tier-col.closed h5::after { content: ' · locked'; font-weight: 600; }
-.tier-topics { display: grid; grid-auto-flow: column; grid-template-rows: repeat(3, 44px); gap: 6px; }
+.tier-topics { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, minmax(58px, auto)); gap: 6px; }
 .card.topic {
-  width: 158px;
+  width: 184px;
   min-height: 44px;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -1073,3 +1073,52 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 .int-stage canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .int-rotate { position: absolute; right: 10px; bottom: 10px; width: 48px; height: 48px; border-radius: 24px; background: #fff; box-shadow: var(--shade); font-size: 22px; font-weight: 800; color: var(--ink); }
 .interior { width: min(720px, 100%); }
+
+/* ---------- Pass 9: weather, spots, bolt-ons, events, research in the resort ---------- */
+.chip.sky { font-size: 22px; padding: 0; }
+.sky-pop p { margin: 0; padding: 8px 12px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.sky-pop .sky-now b { display: block; font-family: var(--display); font-size: 18px; color: var(--ink); }
+.sky-pop .sky-row { display: flex; justify-content: space-between; border-top: 1px solid rgba(16, 50, 59, 0.1); }
+.sky-pop .sky-row b { color: var(--ink); }
+.spot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; }
+.spot-stars { font-size: 19px; letter-spacing: 1px; color: #a86a00; margin-right: 4px; }
+.spot span { padding: 3px 9px; border-radius: 99px; background: rgba(16, 50, 59, 0.07); font-size: 12px; font-weight: 800; }
+.spot span.ok { background: var(--good-soft); color: #14603a; }
+.spot span.no { background: #fbdcd5; color: var(--bad); }
+.mods { display: grid; gap: 6px; }
+.mod { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; min-height: 48px; padding: 6px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.85); border: 1px solid rgba(16, 50, 59, 0.12); }
+.mod b { font-size: 14px; font-weight: 800; }
+.mod small { grid-column: 1; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.mod > span { grid-column: 2; grid-row: 1 / 3; display: flex; align-items: center; gap: 3px; font-family: var(--display); font-weight: 700; font-size: 14px; }
+.mod[aria-disabled] { opacity: 0.6; }
+button.mod:not([aria-disabled]):hover { border-color: var(--coral); background: #fff; }
+.mod.on { background: var(--good-soft); border-color: transparent; }
+.mod.on button { grid-column: 2; grid-row: 1 / 3; width: 44px; height: 40px; border-radius: 20px; color: var(--ink-2); font-weight: 800; }
+.mod.on button:hover { background: rgba(16, 50, 59, 0.08); }
+.mod.locked { background: rgba(16, 50, 59, 0.05); color: var(--ink-2); }
+.report.event { width: min(440px, 100%); text-align: center; }
+.report.event h2 { font-size: 26px; color: var(--ink); }
+.report.event > p { margin: 6px 0 14px; font-size: 15px; }
+.event-icon { font-size: 52px; line-height: 1.1; }
+.event .choices { display: grid; gap: 8px; }
+.event .choice { grid-template-columns: 1fr auto; align-items: center; padding: 10px 16px; gap: 0 8px; }
+.event .choice b { font-size: 17px; }
+.event .choice small { grid-column: 1; font-size: 13px; }
+.event .choice .cost { grid-column: 2; grid-row: 1 / 3; display: flex; align-items: center; gap: 4px; font-family: var(--display); font-weight: 700; font-size: 16px; }
+.event .choice:disabled:hover { border-color: rgba(16, 50, 59, 0.1); }
+.bviews button { position: relative; }
+.bviews .dot { top: -4px; right: -2px; }
+.bview .research-cards { overflow-x: auto; padding-bottom: 4px; align-items: stretch; }
+.card.topic small { grid-column: 1 / -1; font-size: 11.5px; font-weight: 600; color: var(--ink-2); line-height: 1.2; white-space: normal; }
+@media (max-width: 480px) {
+  .bviews { width: 100%; }
+  .bviews button { flex: 1; padding: 0 4px; font-size: 13px; }
+  .chip.sky { width: 44px; }
+}
+.condition .meter { grid-template-columns: auto 1fr 26px; gap: 8px; }
+.top .round { flex: none; }
+@media (max-width: 480px) {
+  /* The top bar is full on a phone: the weather sits under the turn buttons. */
+  .top .chip.sky { position: absolute; right: 0; top: 158px; width: 44px; height: 44px; }
+  .sky-pop { top: calc(env(safe-area-inset-top) + 168px); right: calc(max(var(--gutter), env(safe-area-inset-right)) + 52px); }
+}

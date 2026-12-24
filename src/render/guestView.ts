@@ -26,6 +26,19 @@ const SKIN = ['#f4cfa8', '#d9a47a', '#a8724c', '#7a4f33'];
 const BOTTOMS = ['#3f6fb5', '#2e2d3a', '#e8dcc0', '#c0392b', '#2ec4b6', '#7a5534', '#ffffff'];
 const HAIRS = ['#2a1d15', '#5a3a22', '#b88a4a', '#e8d08a', '#1a1a1a', '#8a3a22'];
 
+const BROLLY = ['#ff6b6b', '#ffd166', '#4fb0e8', '#7bc96f', '#b38cf0', '#ffffff'];
+
+/** An open umbrella over a guest's head: eight panels and a thin pole. */
+function umbrellaMesh(max: number): THREE.InstancedMesh {
+  const top = new THREE.ConeGeometry(0.17, 0.08, 8, 1, true).translate(0.05, 0.58, 0.03);
+  const mesh = new THREE.InstancedMesh(top, new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide, flatShading: true }), max);
+  mesh.setColorAt(0, new THREE.Color('#ffffff'));
+  mesh.count = 0;
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 /**
  * Guests as Blender-built figures (Pass 6 step 3): three outfits, each one instanced mesh with
  * baked animation (idle, walk, lounge), so a crowd costs three draw calls. Each guest faces
@@ -42,6 +55,9 @@ export class GuestView {
   private up = new THREE.Vector3(0, 1, 0);
   private time = 0;
   private ring: THREE.Mesh;
+  /** Umbrellas come out in the rain (Pass 9). */
+  umbrellas = false;
+  private brollies: THREE.InstancedMesh;
   private selected: number | null = null;
   /** Which way each party last faced (radians about y). */
   private facing = new Map<number, number>();
@@ -57,6 +73,8 @@ export class GuestView {
     this.ring.renderOrder = 3;
     this.ring.visible = false;
     stage.scene.add(this.ring);
+    this.brollies = umbrellaMesh(MAX_GUESTS * 4);
+    stage.scene.add(this.brollies);
     for (const fig of guestFigures()) {
       const mesh = guestMesh(fig, MAX_GUESTS * 4);
       stage.scene.add(mesh);
@@ -75,6 +93,7 @@ export class GuestView {
     this.ring.visible = false;
     if (!this.crowds.length) return;
     for (const c of this.crowds) c.n = 0;
+    let wet = 0;
     const seen = new Set<number>();
     for (const g of this.sim.guests) {
       if (!isVisible(g)) continue;
@@ -105,6 +124,10 @@ export class GuestView {
         this.s.set(sc, sc, sc);
         this.m.compose(this.p, this.q, this.s);
         crowd.mesh.setMatrixAt(i, this.m);
+        if (this.umbrellas && !child && wet < MAX_GUESTS * 4) {
+          this.brollies.setMatrixAt(wet, this.m);
+          this.brollies.setColorAt(wet++, this.c.set(BROLLY[(seed >> 1) % BROLLY.length]));
+        }
         const geo = crowd.mesh.geometry;
         const rate = clip === 'walk' ? (child ? 2.2 : 1.7) : clip === 'idle' ? 0.25 : 0.2;
         const [fa, fb, ft] = clipFrames(crowd.fig, clip, this.time + (seed % 17) * 0.13, rate);
@@ -118,6 +141,12 @@ export class GuestView {
         this.ring.visible = true;
         this.ring.position.set(x + (g.size - 1) * 0.1, walkHeight(this.sim.world, x, z) + 0.06, z + (g.size - 1) * 0.06);
       }
+    }
+    this.brollies.count = wet;
+    this.brollies.visible = wet > 0;
+    if (wet) {
+      this.brollies.instanceMatrix.needsUpdate = true;
+      this.brollies.instanceColor!.needsUpdate = true;
     }
     for (const id of [...this.facing.keys()]) if (!seen.has(id)) this.facing.delete(id);
     for (const c of this.crowds) {

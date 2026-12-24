@@ -36,6 +36,8 @@ export class NightReportView {
   private el: HTMLElement;
   private pill: HTMLButtonElement;
   private report: NightReport | null = null;
+  /** Next month's weather, one short line (Pass 9). */
+  forecast = '';
 
   constructor(
     root: HTMLElement,
@@ -108,8 +110,8 @@ export class NightReportView {
             }).join('')}</div>` : ''}
             <h3>Guests</h3>
             <p>${s.arrived} arrived · ${s.housed} checked in · ${s.turnedAway} gave up · ${r.checkingOut} checking out</p>
-            <p>Tomorrow’s ferry: about <b>${r.nextArrivals}</b> parties</p>
-            <p>Research: <b>+${r.researchPoints}</b> points</p>
+            <p>Next month: about <b>${r.nextArrivals}</b> parties${this.forecast ? ` · <b>${this.forecast}</b>` : ''}</p>
+            <p>Research: <b>+${r.researchPoints}</b> XP</p>
             ${r.best ? `<p class="moment good">▲ ${r.best}</p>` : ''}
             ${r.worst ? `<p class="moment bad">▼ ${r.worst}</p>` : ''}
           </div>

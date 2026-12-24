@@ -80,7 +80,8 @@ export interface HudHandlers {
 }
 
 /** Which sheet is open above the dock; 'none' leaves the island clear. */
-export type Tab = 'build' | 'guests' | 'plan' | 'research' | 'none';
+export type Tab = 'build' | 'guests' | 'plan' | 'none';
+export type BusinessView = 'finances' | 'plan' | 'people' | 'research';
 
 export type Category = 'paths' | 'rooms' | 'food' | 'fun' | 'services' | 'decor';
 
@@ -290,6 +291,7 @@ export class Hud {
       <header class="top">
         <div class="chip glass" title="Coins">${UI.coin}<b data-coins>0</b></div>
         <button class="chip glass" data-ratings aria-expanded="false" title="Resort ratings">${UI.star}<b data-rating>2.5</b></button>
+        <button class="chip glass round sky" data-sky aria-label="Weather">☀️</button>
         <div class="chip glass clock" title="Year and date">
           <span class="day" data-day>D1</span><b data-time>07:00</b>
           <button class="speed" data-speedcycle aria-label="Game speed">1×</button>
@@ -306,11 +308,12 @@ export class Hud {
         <div class="maint"><span>Maintenance</span><div class="seg" role="group" aria-label="Maintenance" data-maint>${MAINTENANCE_LEVELS.map((l) => `<button data-level="${l}">${MAINTENANCE_NAMES[l]}</button>`).join('')}</div></div>
         <p class="keys" data-maintnote></p>
       </div>
+      <div class="menu-pop sky-pop glass" data-skypop hidden></div>
       <div class="menu-pop glass" data-menupop hidden>
         <button data-new>Islands &amp; research…</button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
-        <p class="keys">Keys: WASD move · 1–9 build · R rotate · Q/E turn view · X bulldoze · right click cancels · L land · G guests · Space pause · Ctrl+Z undo</p>
+        <p class="keys">WASD move · right-drag turn and tilt · 1–9 build · R turn a building (Shift+wheel: finely) · Alt no snapping · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
       </div>
       <div class="toast" data-toast role="status" aria-live="polite"></div>
       <div class="banner" data-banner aria-live="polite"></div>
@@ -342,14 +345,13 @@ export class Hud {
             <button data-bview="finances">Finances</button>
             <button data-bview="plan" class="on">Plan</button>
             <button data-bview="people">People</button>
+            <button data-bview="research">Research<b class="dot ok" data-rbadge2></b></button>
           </div>
           <div class="bview" data-bv="finances" hidden></div>
           <div class="bview" data-bv="plan"><div class="cards plan-cards" data-plan-cards></div></div>
           <div class="bview" data-bv="people" hidden></div>
-        </div>
-        <div class="pane" data-pane="research" hidden>
-          <div class="cards">
-            <div class="points"><b data-points>0</b><span>points</span></div>
+          <div class="bview" data-bv="research" hidden>
+            <p class="job">⭐ <b data-points>0</b> XP to spend. Medals pay most; happy guests add a little every month.</p>
             <div class="research-cards" data-research-cards></div>
           </div>
         </div>
@@ -359,8 +361,7 @@ export class Hud {
         <button data-dock="build">${UI.build}<span>Build</span></button>
         <button data-dock="guests">${UI.guests}<span>Guests</span><b class="dot" data-badge></b></button>
         <button class="play" data-play aria-label="Pause">${UI.pause}</button>
-        <button data-dock="plan">${UI.plan}<span>Business</span></button>
-        <b class="dot ok" data-rbadge hidden></b>
+        <button data-dock="plan">${UI.plan}<span>Business</span><b class="dot ok" data-rbadge></b></button>
         <button data-dock="goals" data-goals>${UI.goals}<span>Goals</span></button>
       </nav>
       <div class="chip-drag" data-chip></div>`;
@@ -381,7 +382,7 @@ export class Hud {
     this.sheet = q('[data-sheet]');
     this.buildPane = q('[data-pane="build"]');
     this.guestPane = q('[data-pane="guests"]');
-    this.researchPane = q('[data-pane="research"]');
+    this.researchPane = q('[data-bv="research"]');
     this.guestCards = q('[data-guest-cards]');
     this.emptyEl = q('[data-empty]');
     this.badgeEl = q('[data-badge]');
@@ -404,7 +405,7 @@ export class Hud {
     });
     q('[data-auto]').addEventListener('click', () => h.onAutoAssign());
     for (const b of root.querySelectorAll<HTMLElement>('[data-bview]'))
-      b.addEventListener('click', () => this.setBusinessView(b.dataset.bview as 'finances' | 'plan' | 'people'));
+      b.addEventListener('click', () => this.setBusinessView(b.dataset.bview as BusinessView));
     this.bindPeople(h);
     q('[data-plan-cards]').addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -422,6 +423,10 @@ export class Hud {
       if (c) this.setCategory(c.dataset.cat as Category);
     });
     q('[data-menu]').addEventListener('click', () => this.toggleMenu());
+    q('[data-sky]').addEventListener('click', () => {
+      const pop = q('[data-skypop]');
+      pop.hidden = !pop.hidden;
+    });
     q('[data-ratings]').addEventListener('click', () => this.toggleRatings());
     q('[data-maint]').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-level]');
@@ -444,6 +449,8 @@ export class Hud {
     document.addEventListener('pointerdown', (e) => {
       const t = e.target as HTMLElement;
       if (!this.infoPop.hidden && !t.closest('[data-infopop]') && !t.closest('.card .i')) this.hideInfo();
+      const sky = this.root.querySelector<HTMLElement>('[data-skypop]')!;
+      if (!sky.hidden && !t.closest('[data-skypop]') && !t.closest('[data-sky]')) sky.hidden = true;
       if (!this.menuPop.hidden && !t.closest('[data-menupop]') && !t.closest('[data-menu]')) this.toggleMenu(false);
       const rp = this.root.querySelector<HTMLElement>('[data-ratingspop]')!;
       if (!rp.hidden && !t.closest('[data-ratingspop]') && !t.closest('[data-ratings]')) this.toggleRatings(false);
@@ -572,7 +579,7 @@ export class Hud {
         : what === 'rating'
           ? this.ratingEl.parentElement!
           : what === 'research'
-            ? this.root.querySelector<HTMLElement>('[data-menu]')!
+            ? this.root.querySelector<HTMLElement>('[data-dock="plan"]')!
             : this.root.querySelector<HTMLElement>('[data-dock="guests"]')!;
     el.classList.remove('bump');
     void el.offsetWidth; // restart the animation
@@ -610,7 +617,6 @@ export class Hud {
     this.sheet.hidden = tab === 'none';
     this.buildPane.hidden = tab !== 'build';
     this.guestPane.hidden = tab !== 'guests';
-    this.researchPane.hidden = tab !== 'research';
     this.root.querySelector<HTMLElement>('[data-pane="plan"]')!.hidden = tab !== 'plan';
     this.root.classList.toggle('sheet-open', tab !== 'none');
     if (tab !== 'build') this.hideInfo();
@@ -720,7 +726,7 @@ export class Hud {
     el.innerHTML = rows
       .map(({ guest: g, room, mood }) => {
         const face = mood >= 70 ? '😊' : mood >= 45 ? '🙂' : mood >= 25 ? '😐' : '☹️';
-        const left = `${g.nightsLeft} mo`;
+        const left = `${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}`;
         return `<button class="stay-row" role="listitem" data-stay="${g.id}"><span class="icon">${peopleIcon(g)}</span><b>${GUEST_TYPES[g.type].name}${g.size > 1 ? ` · ${g.size}` : ''}</b><span class="room">${room}</span><span class="left">${left}</span><span class="mood" title="Happiness ${Math.round(mood)}">${face}</span></button>`;
       })
       .join('');
@@ -738,8 +744,8 @@ export class Hud {
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>mo · ${UI.coin}${g.budget}/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
-    const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} month${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>nt · ${UI.coin}${g.budget}/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);
     b.addEventListener('pointerdown', (e) => {
@@ -766,6 +772,22 @@ export class Hud {
 
   // ---------- build cards ----------
 
+  private skyKey = '';
+
+  /** The weather chip and its little forecast. */
+  setSky(now: { icon: string; name: string; tip: string }, forecast: Array<{ when: string; icon: string; name: string; tip: string }>): void {
+    const key = now.name + forecast.map((f) => f.when + f.name).join();
+    if (key === this.skyKey) return;
+    this.skyKey = key;
+    const chip = this.root.querySelector<HTMLElement>('[data-sky]')!;
+    chip.textContent = now.icon;
+    chip.title = `${now.name}: ${now.tip}`;
+    chip.setAttribute('aria-label', `Weather: ${now.name}. Tap for the forecast`);
+    this.root.querySelector('[data-skypop]')!.innerHTML = `<p class="sky-now"><b>${now.icon} ${now.name}</b>${now.tip}</p>${forecast
+      .map((f) => `<p class="sky-row"><span>${f.when}</span><b>${f.icon} ${f.name}</b></p>`)
+      .join('')}`;
+  }
+
   /** Lock or unlock a build card; `reason` says what research it needs. */
   setLocked(item: TrayItem, reason: string | null): void {
     const c = this.cards.get(item);
@@ -784,6 +806,7 @@ export class Hud {
     const available = nodes.filter((n) => n.status.state === 'available').length;
     const before = Number(this.rbadgeEl.textContent || 0);
     this.rbadgeEl.textContent = available ? String(available) : '';
+    this.root.querySelector('[data-rbadge2]')!.textContent = this.rbadgeEl.textContent;
     if (available > before) this.bump('research');
     if (key === this.researchKey) return;
     this.researchKey = key;
@@ -801,10 +824,10 @@ export class Hud {
               status.state === 'done'
                 ? `<span class="state done">${UI.check}Done</span>`
                 : status.state === 'available'
-                  ? `<span class="state go">${node.cost} pts</span>`
-                  : `<span class="state">${open ? status.reason.replace(/^Needs /, '') : `${UI.lock}${node.cost} pts`}</span>`;
+                  ? `<span class="state go">${node.cost} XP</span>`
+                  : `<span class="state">${open ? status.reason.replace(/^Needs /, '').replace(' points', ' XP') : `${UI.lock}${node.cost} XP`}</span>`;
             return `<button class="card topic ${status.state} b-${node.branch}" data-node="${node.id}" title="${BRANCHES[node.branch]}: ${node.blurb}">
-              <span class="name">${node.name}</span>${foot}
+              <span class="name">${node.name}</span>${foot}<small>${node.blurb}</small>
             </button>`;
           })
           .join('');
@@ -820,10 +843,10 @@ export class Hud {
 
   // ---------- business: finances and people (Pass 5) ----------
 
-  businessView: 'finances' | 'plan' | 'people' = 'plan';
+  businessView: BusinessView = 'plan';
   private pickedWorker: number | null = null;
 
-  setBusinessView(v: 'finances' | 'plan' | 'people'): void {
+  setBusinessView(v: BusinessView): void {
     this.businessView = v;
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-bview]')) b.classList.toggle('on', b.dataset.bview === v);
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-bv]')) el.hidden = el.dataset.bv !== v;
@@ -832,7 +855,7 @@ export class Hud {
   }
 
   /** Set by the game: refresh the view that just opened. */
-  onBusinessView: ((v: 'finances' | 'plan' | 'people') => void) | null = null;
+  onBusinessView: ((v: BusinessView) => void) | null = null;
 
   setFinances(d: FinanceData): void {
     const el = this.root.querySelector<HTMLElement>('[data-bv="finances"]')!;

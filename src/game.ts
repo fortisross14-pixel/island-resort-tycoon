@@ -1,10 +1,16 @@
+import { MODULES } from './sim/modules';
+import { spotOf, starText } from './sim/spots';
+import { SKY_NAMES, SKY_TIPS, type Sky } from './sim/weather';
+import type { IslandEvent } from './sim/islandEvents';
+import { WeatherView } from './render/weatherView';
+import { EventCard } from './ui/eventCard';
 import { BUILDINGS, BUILDING_KINDS, PATH_COST, zoneOf, type BuildingKind } from './sim/buildings';
 import { toLocal, toMap, wrapAngle, type Pt, type Rect } from './sim/geometry';
 import { suggest, type Placement } from './sim/placing';
 import { tidyStroke, travelled } from './sim/strokes';
 import { History } from './sim/history';
 import { World, manhattanSteps, type Building, type PathPlan, type Tile } from './sim/world';
-import { Sim, TICK, type Guest, type SimEvent } from './sim/sim';
+import { type NightReport, Sim, TICK, type Guest, type SimEvent } from './sim/sim';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
 import { RoomBadges } from './render/roomBadges';
@@ -111,6 +117,8 @@ const HINTS: Record<Tool['type'], string> = {
  * one finger = the active tool (or pan when no tool), two fingers = pan + pinch.
  * Mouse: left = tool/pan, right drag = turn and tilt, middle drag = pan, wheel = zoom.
  */
+const SKY_ICONS: Record<Sky, string> = { sun: '☀️', cloud: '⛅', rain: '🌧️', storm: '⛈️', heat: '🔥' };
+
 export class Game {
   readonly world: World;
   readonly history: History;
@@ -149,6 +157,8 @@ export class Game {
   private peopleRole: Role = 'operations';
   private offerShown: Role | null = null;
   private activityView: ActivityView;
+  private weatherView: WeatherView;
+  private eventCard: EventCard;
   private planRefresh = 0;
   private coach!: Coach;
   private coachBase = { paths: 0, arrived: false, checkedIn: 0, night: false };
@@ -179,6 +189,7 @@ export class Game {
     const { save, discarded, note } = loadSave();
     this.world = save ? World.fromSnapshot(save.world) : World.onIsland(islandLayout(SCENARIOS[0].island));
     this.sim = new Sim(this.world);
+    this.sim.living = true;
     this.profile = loadProfile(save?.sim?.research.done ?? []);
     this.sim.research = this.profile.research;
     this.sim.sharedResearch = true;
@@ -200,6 +211,8 @@ export class Game {
     this.ferryView = new FerryView(this.stage, this.sim);
     this.activityView = new ActivityView(this.stage, this.world, this.sim);
     this.coinPops = new CoinPops(this.stage);
+    this.weatherView = new WeatherView(this.stage, this.view.lite);
+    this.weatherView.onThunder = () => this.sfx.play('thunder');
     this.badges = new RoomBadges(this.stage);
     this.hud = new Hud(hudRoot, {
       onMaintenance: (level) => {
@@ -288,6 +301,16 @@ export class Game {
         this.sfx.play('fanfare');
         this.hud.toast(`Welcome Center upgraded: ${this.sim.welcomeCapacity} parties a month`, 'good');
       },
+      addModule: (id, kind) => {
+        const r = this.history.run(() => this.world.addModule(id, kind));
+        this.sfx.play(r.ok ? 'place' : 'error');
+        this.hud.toast(r.ok ? `${MODULES[kind].name} added: ${MODULES[kind].blurb.toLowerCase()}` : r.reason, r.ok ? 'good' : 'bad');
+      },
+      removeModule: (id, kind) => {
+        const r = this.history.run(() => this.world.removeModule(id, kind));
+        this.sfx.play(r.ok ? 'tap' : 'error');
+        this.hud.toast(r.ok ? `${MODULES[kind].name} taken off, half the price back` : r.reason, r.ok ? 'info' : 'bad');
+      },
       welcome: (opt) => {
         this.sim.welcome = { ...this.sim.welcome, [opt]: !this.sim.welcome[opt] };
         this.save();
@@ -304,7 +327,7 @@ export class Game {
       onOffer: (accept) => {
         if (accept && this.sim.acceptOffer()) this.hud.toast('Investor on board: coins added', 'good');
         else this.sim.declineOffer();
-        if (this.sim.night) this.report.show({ ...this.sim.night, offer: null });
+        if (this.sim.night) this.showReport({ ...this.sim.night, offer: null });
       },
       onReview: (rv) => {
         const b = this.world.buildings.find((x) => x.id === rv.buildingId);
@@ -314,7 +337,7 @@ export class Game {
         this.panel.showBuilding(b.id);
       },
     });
-    if (this.sim.night) this.report.show(this.sim.night);
+    if (this.sim.night) this.showReport(this.sim.night);
     this.goals = new GoalsView(hudRoot, (open) => this.hud.setGoalsOpen(open));
     this.newGame = new HomeScreen(
       hudRoot,
@@ -336,6 +359,11 @@ export class Game {
       },
       onClose: () => undefined,
     });
+    this.eventCard = new EventCard(
+      hudRoot,
+      () => this.world.money,
+      (i) => this.answerEvent(i),
+    );
     this.certificate = document.createElement('div');
     this.certificate.className = 'report-backdrop';
     this.certificate.hidden = true;
@@ -367,6 +395,9 @@ export class Game {
     this.bindInput(canvas);
     this.refreshResearch(true);
     this.refreshRatings();
+    this.weatherView.setSky(this.sim.sky, true);
+    this.refreshSky();
+    if (simLoaded && this.sim.event) this.showEvent(this.sim.event);
     if (!simLoaded) {
       this.setSpeed(0);
       this.newGame.show(false, !Coach.seen);
@@ -410,10 +441,13 @@ export class Game {
     // Both must run every frame (|| would skip the view while coins are popping).
     const coinsMoving = this.coinPops.update(dt * Math.max(this.speed, 1));
     const viewMoving = this.view.update(dt);
-    const popping = coinsMoving || viewMoving || tripsMoving;
+    this.guestView.umbrellas = this.weatherView.raining;
+    const skyMoving = this.weatherView.update(this.speed > 0 ? dt : 0);
+    const popping = coinsMoving || viewMoving || tripsMoving || (skyMoving && this.speed > 0);
     this.panel.update(performance.now());
     this.hud.setClock(this.world.day, this.sim.clockText, this.sim.onIsland);
     this.updateLight();
+    this.refreshSky();
     this.hud.setRating(this.sim.rating);
     this.goals.update(performance.now());
     this.refreshResearch();
@@ -576,12 +610,22 @@ export class Game {
         return;
       case 'night':
         this.selectGuest(null);
-        this.report.show(e.report);
+        this.showReport(e.report);
         this.save();
         return;
       case 'newDay':
         this.hud.toast(`${monthYear(e.day)}: the ferry docks early in the month`, 'info');
         this.save(true);
+        return;
+      case 'sky':
+        this.weatherView.setSky(e.sky);
+        if (e.sky === 'rain' || e.sky === 'storm' || e.sky === 'heat') this.hud.toast(`${SKY_ICONS[e.sky]} ${SKY_NAMES[e.sky]}: ${SKY_TIPS[e.sky].toLowerCase()}`, 'info');
+        return;
+      case 'stormDamage':
+        this.sfx.play('error');
+        return this.hud.toast(`The storm battered ${e.buildings} building${e.buildings === 1 ? '' : 's'}: maintenance staff will patch them up`);
+      case 'islandEvent':
+        this.showEvent(e.event);
         return;
     }
   }
@@ -592,10 +636,11 @@ export class Game {
       this.sfx.play('error');
       return this.hud.toast(r.reason);
     }
+    this.saveProfile();
     this.refreshResearch(true);
     this.sfx.play('chime');
     const node = this.sim.researchNodes.find((n) => n.node.id === id)?.node;
-    this.hud.celebrate('Research done', node ? `${node.name}: new buildings to build` : 'New buildings to build', false);
+    this.hud.celebrate('Research done', node ? (node.unlocks.length ? `${node.name}: ready to build` : `${node.name}: ${node.blurb}`) : '', false);
   }
 
   /** The ratings popover: after reviews, at night, and on a new game or load. */
@@ -618,7 +663,7 @@ export class Game {
     this.sfx.enabled = s.sound;
     document.documentElement.classList.toggle('reduce-motion', s.reduceMotion);
     this.coinPops.reduceMotion = s.reduceMotion;
-    this.view.reduceMotion = this.view.still = s.reduceMotion;
+    this.view.reduceMotion = this.view.still = this.weatherView.still = s.reduceMotion;
     this.hud.setSettings(s.sound, s.reduceMotion);
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
@@ -634,10 +679,51 @@ export class Game {
     }
   }
 
+  // ---------- weather and island events (Pass 9) ----------
+
+  private showReport(r: NightReport): void {
+    const s = this.sim.weather(this.world.day + 1).sky;
+    this.report.forecast = s === 'sun' ? '' : `${SKY_ICONS[s]} ${SKY_NAMES[s]}`;
+    this.report.show(r);
+  }
+
+  private refreshSky(): void {
+    const sky = this.sim.night ? 'sun' : this.sim.sky;
+    const say = (s: Sky) => ({ icon: SKY_ICONS[s], name: SKY_NAMES[s], tip: SKY_TIPS[s] });
+    const d = this.world.day;
+    this.hud.setSky(
+      say(sky),
+      [d, d + 1, d + 2].map((m, i) => ({ when: i ? monthName(m) : 'This month', ...say(this.sim.weather(m).sky) })),
+    );
+  }
+
+  private eventSpeed: Speed = 1;
+
+  private showEvent(e: IslandEvent): void {
+    if (this.speed > 0) this.eventSpeed = this.speed;
+    this.setSpeed(0);
+    this.setTool({ type: 'none' });
+    this.sfx.play('chime');
+    this.eventCard.show(e);
+  }
+
+  private answerEvent(i: number): void {
+    const r = this.sim.answerEvent(i);
+    if (!r.ok) {
+      this.sfx.play('error');
+      return this.hud.toast(r.reason);
+    }
+    this.eventCard.hide();
+    this.sfx.play(r.won ? 'chime' : 'error');
+    this.hud.toast(r.outcome.say, r.won ? 'good' : 'bad');
+    if (!this.sim.night) this.setSpeed(this.eventSpeed);
+    this.save();
+  }
+
   private startDay(): void {
     this.report.hide();
     this.sim.startDay();
-    if (this.speed === 0) this.setSpeed(1);
+    if (this.speed === 0 && !this.eventCard.open) this.setSpeed(1);
   }
 
   // ---------- check-in (M3) ----------
@@ -1116,6 +1202,9 @@ export class Game {
     this.world.restore(fresh.snapshot());
     this.view.frameStart();
     this.sim.reset();
+    this.sim.startLife(Math.floor(Math.random() * 0x7fffffff));
+    this.eventCard.hide();
+    this.weatherView.setSky(this.sim.sky, true);
     this.sim.progression = !!scenario;
     this.sim.startScenario(scenario ? scenario.id : null);
     this.attachCampaign();
@@ -1291,7 +1380,13 @@ export class Game {
     const g = this.ghost!;
     if (!g.check.ok) return this.hud.setHint(g.check.reason);
     const cost = this.world.freeCost(kind, g.x, g.y, g.a, moving);
-    this.hud.setHint(`${cost.toLocaleString('en-US')} coins · R turns it`);
+    const price = `${cost.toLocaleString('en-US')} coins`;
+    const def = BUILDINGS[kind];
+    if (def.decor || kind === 'mainBuilding') return this.hud.setHint(`${price} · R turns it`);
+    // What this spot is worth, so moving the ghost around is a small game of its own.
+    const s = spotOf(this.world, this.sim.appeal, kind, { x: g.x, y: g.y, w: def.w, h: def.h, a: g.a }, moving);
+    const why = s.notes.map((n) => `${n.ok ? '+' : '−'} ${n.text}`).join(' · ');
+    this.hud.setHint(`${starText(s)} ${price}${why ? ` · ${why}` : ''}`);
   }
 
   /** The path a tap (or the pointer resting) at a point would lay: straight from the nearest one. */
@@ -1438,7 +1533,7 @@ export class Game {
     const locked = this.hud.lockReason(item);
     if (locked) {
       this.sfx.play('error');
-      this.hud.toast(`${locked} (research on the home screen)`);
+      this.hud.toast(`${locked}: open Business, then Research`);
       return false;
     }
     this.sfx.play('tap');
@@ -1525,8 +1620,12 @@ export class Game {
         e.preventDefault();
         return this.undo();
       }
-      if (e.key === 'Escape') return this.back();
+      if (e.key === 'Escape' && !this.eventCard.open) return this.back();
       if (this.newGame.open || !this.certificate.hidden) return;
+      if (this.eventCard.open) {
+        if (/^[1-9]$/.test(e.key)) this.eventCard.pick(Number(e.key) - 1);
+        return;
+      }
       if (e.key === 'Enter' && this.report.open) return this.startDay();
       if (e.key === ' ') {
         e.preventDefault();

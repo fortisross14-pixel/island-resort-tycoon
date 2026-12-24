@@ -174,6 +174,11 @@ export class Stage {
   }
 
   /** Which way the camera looks from, in radians. */
+  /** World units visible from top to bottom at the point looked at. */
+  get viewSpan(): number {
+    return this.span;
+  }
+
   get heading(): number {
     return this.yaw;
   }

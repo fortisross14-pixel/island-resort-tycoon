@@ -1,9 +1,12 @@
 import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, routeScale, tripMinutes, type Slot } from '../sim/activities';
 import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, floorCost, ratingOf } from '../sim/buildings';
-import { NEEDS, NEED_LABELS, PRICE_STEPS, VENUES, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
+import { NEEDS, NEED_LABELS, PRICE_STEPS, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
 import { GUEST_TYPES, type Guest, type Sim, AUTO_ASSIGN_GUESTS, AUTO_MAINTENANCE_ROOMS } from '../sim/sim';
 import { WELCOME_LEVELS, conditionOf, floorsOf, type Building } from '../sim/world';
 import { monthYear } from '../sim/calendar';
+import { MAX_MODULES, MODULES, hasModule, modulesFor, type ModuleKind } from '../sim/modules';
+import { NODES } from '../sim/research';
+import { starText } from '../sim/spots';
 
 type Subject = { kind: 'guest'; id: number } | { kind: 'building'; id: number } | null;
 
@@ -43,6 +46,8 @@ export class InfoPanel {
       move(id: number): void;
       welcome(opt: 'drinks' | 'leis'): void;
       upgrade(id: number): void;
+      addModule(id: number, kind: ModuleKind): void;
+      removeModule(id: number, kind: ModuleKind): void;
       togglePlan(id: number, slot: Slot): void;
     },
   ) {
@@ -68,6 +73,10 @@ export class InfoPanel {
       const wopt = t.closest<HTMLElement>('[data-welcome]');
       if (wopt) this.actions.welcome(wopt.dataset.welcome as 'drinks' | 'leis');
       if (t.closest('[data-upgrade]')) this.actions.upgrade(this.subject.id);
+      const off = t.closest<HTMLElement>('[data-unmod]');
+      const mod = t.closest<HTMLElement>('[data-mod]');
+      if (off) this.actions.removeModule(this.subject.id, off.dataset.unmod as ModuleKind);
+      else if (mod) this.actions.addModule(this.subject.id, mod.dataset.mod as ModuleKind);
       const auto = t.closest<HTMLInputElement>('[data-auto]');
       if (auto) {
         const on = auto.checked;
@@ -129,8 +138,7 @@ export class InfoPanel {
       : g.leaving
         ? 'Heading home'
         : 'Waiting for a room';
-    // Stays are counted in months (one schedule day is a month); rooms are billed every night.
-    const stay = g.leaving ? 'Leaving on the next ferry' : `${g.nightsLeft} month${g.nightsLeft === 1 ? '' : 's'} left`;
+    const stay = g.leaving ? 'Leaving on the next ferry' : `${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'} left`;
     return `
       <p class="thought">“${g.thought}”</p>
       ${bar(g.satisfaction, `${mood(g.satisfaction)}`)}
@@ -146,11 +154,12 @@ export class InfoPanel {
   private buildingHtml(b: Building | undefined): string | null {
     if (!b) return null;
     this.title.textContent = BUILDINGS[b.kind].name;
-    const def = VENUES[b.kind];
+    const def = this.sim.venueDef(b);
     const kind = BUILDINGS[b.kind];
+    const extra = this.spotHtml(b);
     if (kind.decor) return this.conditionHtml(b) + this.decorHtml(b);
     if (activityOf(b.kind)) return this.conditionHtml(b) + this.hubHtml(b);
-    if (!def) return this.conditionHtml(b) + (kind.family === 'rooms' ? this.roomHtml(b) : this.serviceHtml(b));
+    if (!def) return this.conditionHtml(b) + extra + (kind.family === 'rooms' ? this.roomHtml(b) : this.serviceHtml(b)) + this.modulesHtml(b);
     const v = this.sim.venue(b.id);
     const free = def.basePrice === 0;
     const prices = PRICE_STEPS.map(
@@ -162,7 +171,7 @@ export class InfoPanel {
       ? '<p class="estimate">Free to use: it pays off in happier guests and better reviews.</p>'
       : `<div class="prices" role="group" aria-label="Price per person">${prices}</div>
       <p class="estimate">Buy chance at this price: Backpackers <b>${pct('backpacker')}</b> · Couples <b>${pct('couple')}</b></p>`;
-    return `${this.conditionHtml(b)}
+    return `${this.conditionHtml(b)}${extra}
       ${pricing}
       <dl>
         <dt>This month</dt><dd>${free ? `${v.visitsToday} visits` : `${v.visitsToday} sold · ${coin}${v.revenueToday}`}</dd>
@@ -171,7 +180,32 @@ export class InfoPanel {
         <dt>Fills</dt><dd>${NEED_LABELS[def.need]} +${def.gain}</dd>
         <dt>Rates</dt><dd>${RATING_NAMES[ratingOf(b.kind)]}</dd>
         ${b.kind === 'pool' ? `<dt>Lifeguard</dt><dd>${this.sim.guardAt(b.id)?.name ?? '<span class="warn">Nobody on duty (Business, People)</span>'}</dd>` : ''}
-      </dl>`;
+      </dl>${this.modulesHtml(b)}`;
+  }
+
+  /** How good the spot is, and why (Pass 9). */
+  private spotHtml(b: Building): string {
+    if (!this.sim.living || b.parentId !== undefined || BUILDINGS[b.kind].decor || b.kind === 'welcomeCenter') return '';
+    const s = this.sim.spot(b);
+    const notes = s.notes.map((n) => `<span class="${n.ok ? 'ok' : 'no'}">${n.ok ? '+' : '−'} ${n.text}</span>`).join('');
+    return `<div class="spot" title="Views, quiet, scenery and good neighbours earn a spot up to three stars"><b class="spot-stars" aria-label="${s.stars} of 3 stars">${starText(s)}</b>${notes || '<span>An ordinary spot</span>'}</div>`;
+  }
+
+  /** Bolt-on modules (Pass 9): what's on, what fits, and what it needs. */
+  private modulesHtml(b: Building): string {
+    const defs = b.parentId === undefined ? modulesFor(b.kind) : [];
+    if (!defs.length) return '';
+    const rows = defs
+      .map((m) => {
+        const k = m.kind;
+        if (hasModule(b, k)) return `<div class="mod on"><b>${m.name}</b><small>${m.blurb}</small><button data-unmod="${k}" aria-label="Take off ${m.name}" title="Take off (half back)">✕</button></div>`;
+        const topic = m.topic && !this.sim.upgraded(m.topic) ? NODES.find((n) => n.id === m.topic)!.name : null;
+        if (topic) return `<div class="mod locked"><b>${m.name}</b><small>🔒 Research ${topic}</small></div>`;
+        const can = this.sim.world.canAddModule(b.id, k);
+        return `<button class="mod" data-mod="${k}" ${can.ok ? '' : 'aria-disabled="true"'}><b>${m.name}</b><small>${can.ok ? m.blurb : can.reason}</small><span>${coin}${MODULES[k].cost.toLocaleString('en-US')}</span></button>`;
+      })
+      .join('');
+    return `<h4 class="sub">Bolt-ons ${b.modules?.length ?? 0} of ${MAX_MODULES}</h4><div class="mods">${rows}</div>`;
   }
 
   /** Wear and the repair button (Pass 4). */
@@ -279,9 +313,9 @@ export class InfoPanel {
       : '<li class="muted">Empty</li>';
     return `
       <div class="prices" role="group" aria-label="Nightly rate per party, all tier ${tier} rooms">${rates}</div>
-      <p class="estimate">Nightly rate for every tier ${tier} room. Backpackers budget about 55–90, couples 120–190.</p>
+      <p class="estimate">Nightly rate for every tier ${tier} room${this.sim.living ? `, +10% for each spot star: <b>${this.sim.nightRate(b)}</b> here` : ''}. Guests pay up to their budget.</p>
       <dl>
-        <dt>Tonight</dt><dd>${coin}${lodgers.filter((g) => !g.leaving).reduce((sum, g) => sum + Math.min(this.sim.roomRate(b), g.budget), 0)} expected</dd>
+        <dt>Tonight</dt><dd>${coin}${lodgers.filter((g) => !g.leaving).reduce((sum, g) => sum + Math.min(this.sim.nightRate(b), g.budget), 0)} expected</dd>
         <dt>Rooms</dt><dd>${lodgers.length} of ${this.sim.capacity(b)} taken</dd>
         <dt>Floors</dt><dd>${floorsOf(b)} of ${this.sim.maxFloors}${b.elevator ? ' · elevator' : ''}</dd>
         <dt>Built</dt><dd>${monthYear(b.builtDay)}</dd>

@@ -3,11 +3,15 @@
  * a short envelope, so they stay soft and never clip. The context starts on the first user
  * gesture, as browsers require.
  */
-export type Sfx = 'coin' | 'place' | 'horn' | 'chime' | 'error' | 'fanfare' | 'tap';
+export type Sfx = 'coin' | 'place' | 'horn' | 'chime' | 'error' | 'fanfare' | 'tap' | 'thunder';
 
 type Note = { f: number; t: number; d: number; type?: OscillatorType; g?: number; to?: number };
 
 const RECIPES: Record<Sfx, Note[]> = {
+  thunder: [
+    { f: 70, t: 0, d: 1.4, type: 'sawtooth', g: 0.05, to: 32 },
+    { f: 48, t: 0.15, d: 1.8, type: 'triangle', g: 0.12, to: 28 },
+  ],
   tap: [{ f: 660, t: 0, d: 0.05, type: 'sine', g: 0.08 }],
   coin: [
     { f: 988, t: 0, d: 0.07, type: 'square', g: 0.05 },
