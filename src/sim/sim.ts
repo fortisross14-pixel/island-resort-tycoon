@@ -657,12 +657,20 @@ export class Sim {
   /** Spend research points on a topic. */
   researchTopic(id: string): Result {
     const r = this.research.research(id, this.rating);
-    if (r.ok) this.emit({ type: 'researched', id });
+    if (r.ok) {
+      this.appealUpgrades();
+      this.emit({ type: 'researched', id });
+    }
     return r;
   }
 
   get researchNodes() {
     return NODES.map((node) => ({ node, status: this.research.status(node, this.rating) }));
+  }
+
+  /** Research that changes how the island looks to guests. */
+  appealUpgrades(): void {
+    this.appeal.setUpgrades(this.upgraded('stylists'), this.upgraded('natureReserve'));
   }
 
   // ---------- the living island (Pass 9) ----------
@@ -1087,7 +1095,7 @@ export class Sim {
   /** What a guest standing at their tile thinks of the view. */
   private lookAround(g: Guest): void {
     const t = g.tile;
-    if (t) addScore(this.scores(g), 'decor', this.appeal.at(t.x, t.y));
+    if (t) addScore(this.scores(g), 'decor', this.appeal.viewFor(g.type, t.x, t.y));
   }
 
   match(g: Guest, room: Building): Match {
@@ -1352,13 +1360,15 @@ export class Sim {
       let use = 0;
       if (def.family === 'rooms') use = this.capacity(b) ? this.occupancy(b.id) / this.capacity(b) : 0;
       else if (this.venues[b.id]) use = Math.min(1, this.venues[b.id].visitsToday / 40);
-      const wear = (BASE_WEAR[def.family] ?? 1) * (1 + 0.5 * use) * k;
+      const kept = def.family === 'decor' && this.upgraded('gardeners') ? 0.4 : 1;
+      const wear = (BASE_WEAR[def.family] ?? 1) * (1 + 0.5 * use) * k * kept;
       b.condition = Math.max(0, Math.round((conditionOf(b) - wear) * 10) / 10);
     }
     for (const b of this.world.buildings) {
       const parent = b.parentId !== undefined ? this.building(b.parentId) : undefined;
       if (parent) b.condition = parent.condition;
     }
+    this.appealUpgrades();
     this.appeal.invalidate();
   }
 
@@ -2286,7 +2296,7 @@ export class Sim {
     g.satisfaction = score;
     g.roomScore = score;
     addScore(this.scores(g), 'lodging', score - wearPenalty(conditionOf(room)));
-    addScore(this.scores(g), 'decor', this.appeal.at(room.x, room.y));
+    addScore(this.scores(g), 'decor', this.appeal.viewFor(g.type, room.x, room.y));
     this.welcomeParty(g);
     if (GUEST_TYPES[g.type].impatient && !this.hasFrontDesk) {
       g.satisfaction = Math.max(0, g.satisfaction - 10);

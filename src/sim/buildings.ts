@@ -67,7 +67,32 @@ export type BuildingKind =
   | 'tikiTotem'
   | 'hammocks'
   | 'bunting'
-  | 'welcomeArch';
+  | 'welcomeArch'
+  // Decor packs from research (Pass 10).
+  | 'fernCluster'
+  | 'flowerArch'
+  | 'topiary'
+  | 'koiPond'
+  | 'rockFall'
+  | 'flamingos'
+  | 'parrotPerch'
+  | 'sandcastle'
+  | 'lifeRing'
+  | 'firePit'
+  | 'leiStand'
+  | 'steelDrums'
+  | 'boatPlanter'
+  | 'treasureChest'
+  | 'cannon'
+  | 'pirateMast'
+  | 'stoneLantern'
+  | 'bambooFountain'
+  | 'bonsai'
+  | 'moonGate'
+  | 'fountain'
+  | 'marbleStatue'
+  | 'clockTower'
+  | 'roseUrn';
 
 export type BuildingFamily = 'rooms' | 'food' | 'fun' | 'services' | 'decor';
 
@@ -81,9 +106,28 @@ export const RATING_NAMES: Record<RatingCategory, string> = {
   decor: 'Decoration',
 };
 
-/** Decor themes: three or more of one theme together look better; mixing them clashes. */
-export type DecorTheme = 'hawaiian' | 'caribbean';
-export const THEME_NAMES: Record<DecorTheme, string> = { hawaiian: 'Hawaiian', caribbean: 'Caribbean' };
+/** Decoration topics (Pass 10): three or more of one topic together make a themed area. */
+export type DecorTheme = 'garden' | 'beach' | 'hawaiian' | 'caribbean' | 'pirate' | 'zen' | 'classic';
+export const DECOR_THEMES: DecorTheme[] = ['garden', 'beach', 'hawaiian', 'caribbean', 'pirate', 'zen', 'classic'];
+export const THEME_NAMES: Record<DecorTheme, string> = {
+  garden: 'Garden',
+  beach: 'Beach',
+  hawaiian: 'Hawaiian',
+  caribbean: 'Caribbean',
+  pirate: 'Pirate',
+  zen: 'Zen',
+  classic: 'Classic',
+};
+/** Topics that don't go side by side. Garden, Beach and Classic go with everything. */
+export const CLASHES: Record<DecorTheme, DecorTheme[]> = {
+  garden: [],
+  beach: [],
+  classic: [],
+  hawaiian: ['caribbean', 'pirate', 'zen'],
+  caribbean: ['hawaiian', 'zen'],
+  pirate: ['hawaiian', 'zen'],
+  zen: ['hawaiian', 'caribbean', 'pirate'],
+};
 
 export interface DecorDef {
   /** Appeal added at the item's own tile; it fades out to `radius` tiles away. */
@@ -92,6 +136,8 @@ export interface DecorDef {
   theme?: DecorTheme;
   /** Beach items go on sand only. */
   sand?: boolean;
+  /** Comes with a decoration pack from research. */
+  pack?: boolean;
 }
 
 /**
@@ -156,7 +202,7 @@ export function ratingOf(kind: BuildingKind): RatingCategory {
 
 function decor(kind: BuildingKind, name: string, cost: number, quality: Quality, blurb: string, def: DecorDef): BuildingDef {
   // Beach decor (umbrellas, loungers, surfboards) stands on the beach area (Pass 5).
-  return { kind, name, family: 'decor', w: 1, h: 1, cost, upkeep: Math.max(1, Math.round(cost * 0.01)), blurb, quality, unlock: 0, decor: def, ...(def.sand ? { zone: 'beach' as const } : {}) };
+  return { kind, name, family: 'decor', w: 1, h: 1, cost, upkeep: Math.max(1, Math.round(cost * 0.01)), blurb, quality, unlock: def.pack ? 1 : 0, decor: def, ...(def.sand ? { zone: 'beach' as const } : {}) };
 }
 
 /** A room type inside a Main Building (Pass 10); upkeep is per unit. */
@@ -685,11 +731,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     auto: true,
     rating: 'amenities',
   },
-  umbrella: decor('umbrella', 'Beach Umbrella', 80, 1, 'Shade on the sand · beach', { appeal: 4, radius: 1, sand: true }),
+  umbrella: decor('umbrella', 'Beach Umbrella', 80, 1, 'Shade on the sand', { appeal: 4, radius: 1, theme: 'beach', sand: true }),
   palmTree: decor('palmTree', 'Palm Tree', 150, 1, 'Shade and a postcard look', { appeal: 6, radius: 2 }),
   bench: decor('bench', 'Bench', 100, 1, 'A place to sit by the path', { appeal: 3, radius: 1 }),
   lampPost: decor('lampPost', 'Lamp Post', 180, 1, 'Warm light along the paths', { appeal: 4, radius: 2 }),
-  beachChairs: decor('beachChairs', 'Beach Chairs', 250, 2, 'Loungers and an umbrella · sand', { appeal: 7, radius: 2, sand: true }),
+  beachChairs: decor('beachChairs', 'Beach Chairs', 250, 2, 'Loungers and an umbrella · sand', { appeal: 7, radius: 2, theme: 'beach', sand: true }),
   flowerBed: decor('flowerBed', 'Hibiscus Bed', 120, 1, 'Bright flowers · Hawaiian', { appeal: 5, radius: 2, theme: 'hawaiian' }),
   tikiTorch: decor('tikiTorch', 'Tiki Torch', 160, 1, 'Flames at dusk · Hawaiian', { appeal: 5, radius: 2, theme: 'hawaiian' }),
   surfboardRack: decor('surfboardRack', 'Surfboard Rack', 350, 2, 'Boards in the sand · Hawaiian · sand', { appeal: 8, radius: 2, theme: 'hawaiian', sand: true }),
@@ -697,6 +743,31 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   hammocks: decor('hammocks', 'Hammocks', 300, 2, 'Swing between palms · Caribbean', { appeal: 7, radius: 2, theme: 'caribbean' }),
   bunting: decor('bunting', 'Bunting', 200, 1, 'Strings of colour · Caribbean', { appeal: 5, radius: 2, theme: 'caribbean' }),
   welcomeArch: decor('welcomeArch', 'Welcome Arch', 700, 3, 'A painted gateway · Caribbean', { appeal: 14, radius: 3, theme: 'caribbean' }),
+  // Decoration packs (Pass 10).
+  fernCluster: decor('fernCluster', 'Fern Cluster', 110, 1, 'Big leaves for shady corners', { appeal: 5, radius: 2, theme: 'garden', pack: true }),
+  flowerArch: decor('flowerArch', 'Flower Arch', 450, 2, 'Walk under the blossoms', { appeal: 10, radius: 3, theme: 'garden', pack: true }),
+  topiary: decor('topiary', 'Topiary', 280, 2, 'Hedges cut into shapes', { appeal: 7, radius: 2, theme: 'garden', pack: true }),
+  koiPond: decor('koiPond', 'Koi Pond', 650, 3, 'Orange fish under lilies', { appeal: 13, radius: 3, theme: 'garden', pack: true }),
+  rockFall: decor('rockFall', 'Little Waterfall', 900, 3, 'Water over mossy rocks', { appeal: 16, radius: 3, theme: 'garden', pack: true }),
+  flamingos: decor('flamingos', 'Flamingos', 520, 2, 'A pink flock on one leg', { appeal: 11, radius: 3, theme: 'garden', pack: true }),
+  parrotPerch: decor('parrotPerch', 'Parrot Perch', 360, 2, 'Two loud, bright parrots', { appeal: 8, radius: 2, theme: 'garden', pack: true }),
+  sandcastle: decor('sandcastle', 'Sandcastle', 140, 1, 'Someone worked all day on it', { appeal: 6, radius: 2, theme: 'beach', pack: true, sand: true }),
+  lifeRing: decor('lifeRing', 'Life Ring Post', 130, 1, 'Red, white and ready', { appeal: 5, radius: 2, theme: 'beach', pack: true }),
+  firePit: decor('firePit', 'Fire Pit', 420, 2, 'Logs round a warm fire', { appeal: 10, radius: 3, theme: 'hawaiian', pack: true }),
+  leiStand: decor('leiStand', 'Lei Stand', 300, 2, 'Flower garlands for everyone', { appeal: 8, radius: 2, theme: 'hawaiian', pack: true }),
+  steelDrums: decor('steelDrums', 'Steel Drums', 320, 2, 'The sound of carnival', { appeal: 8, radius: 2, theme: 'caribbean', pack: true }),
+  boatPlanter: decor('boatPlanter', 'Boat Planter', 380, 2, 'An old boat full of flowers', { appeal: 9, radius: 2, theme: 'caribbean', pack: true }),
+  treasureChest: decor('treasureChest', 'Treasure Chest', 340, 2, 'Gold spilling out', { appeal: 8, radius: 2, theme: 'pirate', pack: true }),
+  cannon: decor('cannon', 'Old Cannon', 420, 2, 'Aimed at the horizon', { appeal: 9, radius: 2, theme: 'pirate', pack: true }),
+  pirateMast: decor('pirateMast', 'Pirate Mast', 950, 3, 'A crow’s nest and a black flag', { appeal: 17, radius: 3, theme: 'pirate', pack: true }),
+  stoneLantern: decor('stoneLantern', 'Stone Lantern', 220, 2, 'A soft glow at night', { appeal: 7, radius: 2, theme: 'zen', pack: true }),
+  bambooFountain: decor('bambooFountain', 'Bamboo Fountain', 380, 2, 'Tock … tock … tock', { appeal: 9, radius: 2, theme: 'zen', pack: true }),
+  bonsai: decor('bonsai', 'Bonsai', 300, 2, 'A hundred years in one pot', { appeal: 8, radius: 2, theme: 'zen', pack: true }),
+  moonGate: decor('moonGate', 'Moon Gate', 980, 3, 'A round door in a stone wall', { appeal: 17, radius: 3, theme: 'zen', pack: true }),
+  fountain: decor('fountain', 'Fountain', 850, 3, 'Three tiers of water', { appeal: 16, radius: 3, theme: 'classic', pack: true }),
+  marbleStatue: decor('marbleStatue', 'Marble Statue', 620, 3, 'Elegant from every side', { appeal: 13, radius: 3, theme: 'classic', pack: true }),
+  clockTower: decor('clockTower', 'Street Clock', 480, 2, 'Always on island time', { appeal: 10, radius: 2, theme: 'classic', pack: true }),
+  roseUrn: decor('roseUrn', 'Rose Urn', 200, 2, 'Roses in white stone', { appeal: 6, radius: 2, theme: 'classic', pack: true }),
 };
 
 /** GDD: "Restaurant (themed: Italian, Seafood, Asian)", moved to tier 2 in Pass 1. */

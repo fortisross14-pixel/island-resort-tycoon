@@ -46,6 +46,32 @@ describe('decoration appeal', () => {
     expect(m.at(4, 4)).toBeLessThan(a + 8);
   });
 
+  it('three of a topic make a themed area, which the guests who love it like even more', () => {
+    const w = new World(14, 50000);
+    const map = new AppealMap(w);
+    for (const [x, y, k] of [[3, 3, 'cannon'], [5, 3, 'treasureChest']] as const) w.placeBuilding(k, x, y, 0);
+    expect(map.themeAt(4, 4)).toBeNull();
+    w.placeBuilding('pirateMast', 4, 5, 0);
+    expect(map.themeAt(4, 4)).toBe('pirate');
+    expect(map.topics()).toEqual(['pirate']);
+    expect(map.viewFor('family', 4, 4)).toBeGreaterThan(map.viewFor('business', 4, 4));
+    // Garden goes with everything; Zen spoils it.
+    w.placeBuilding('flowerArch', 3, 5, 0);
+    expect(map.themeAt(4, 4)).toBe('pirate');
+    w.placeBuilding('bonsai', 5, 5, 0);
+    expect(map.themeAt(4, 4)).toBeNull();
+  });
+
+  it('stylists and a nature reserve make the island prettier', () => {
+    const w = new World(14, 50000);
+    const map = new AppealMap(w);
+    for (const [x, y] of [[6, 6], [8, 6], [7, 8]]) w.placeBuilding('topiary', x, y, 0);
+    const [area, shore] = [map.at(7, 7), map.at(0, 5)];
+    map.setUpgrades(true, true);
+    expect(map.at(7, 7)).toBeGreaterThan(area);
+    expect(map.at(0, 5)).toBeGreaterThan(shore);
+  });
+
   it('too much decor in one spot is clutter', () => {
     const w = island();
     const appeal = new AppealMap(w);

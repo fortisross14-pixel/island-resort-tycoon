@@ -1,32 +1,31 @@
 import { BUILDINGS, BUILDING_KINDS, type BuildingKind } from './buildings';
 
 /**
- * Research (Pass 1). GDD: "Research Points come from guest reviews (each star = 1 point)
- * and from a Research Office … Four branches: Hospitality, Dining, Leisure and
- * Operations … with gates: a Tier 3 node needs 2 Tier 2 nodes from any branch."
- *
- * Here a node is bought outright with points. Tier 2+ needs two nodes of the tier below
- * (any branch), and premium/luxury nodes also need a star rating, so luxury can't be
- * rushed before the service is good.
+ * Research (Pass 1; trees since Pass 10). Six trees: Rooms, Food, Decor, Nature, Fun and
+ * Resort. A topic opens when the ones it grows from (`needs`, now and then from another tree)
+ * are done; premium and luxury topics also need a star rating, so luxury can't be rushed
+ * before the service is good.
  */
 
-export type Branch = 'hospitality' | 'dining' | 'leisure' | 'operations';
+export type Branch = 'rooms' | 'food' | 'decor' | 'nature' | 'fun' | 'resort';
 
 export const BRANCHES: Record<Branch, string> = {
-  hospitality: 'Hospitality',
-  dining: 'Dining',
-  leisure: 'Leisure',
-  operations: 'Operations',
+  rooms: 'Rooms',
+  food: 'Food',
+  decor: 'Decor',
+  nature: 'Nature',
+  fun: 'Fun',
+  resort: 'Resort',
 };
+export const BRANCH_LIST = Object.keys(BRANCHES) as Branch[];
 
 export interface ResearchNode {
   id: string;
   name: string;
   branch: Branch;
-  tier: number;
   cost: number;
   unlocks: BuildingKind[];
-  /** Topics that must be researched first (Pass 9), on top of the tier rule. */
+  /** Topics that must be researched first. */
   needs?: string[];
   /** Star rating needed before it can be researched. */
   minStars?: number;
@@ -34,50 +33,68 @@ export interface ResearchNode {
 }
 
 export const NODES: ResearchNode[] = [
-  // Tier 1
-  { id: 'standardRooms', name: 'Standard Rooms', branch: 'hospitality', tier: 1, cost: 18, unlocks: ['standardRooms'], blurb: 'Mid-class rooms that couples expect' },
-  { id: 'frontDesk', name: 'Front Desk', branch: 'operations', tier: 1, cost: 15, unlocks: ['frontDesk'], blurb: 'Auto-assign and longer patience' },
-  { id: 'beachBar', name: 'Beach Bar', branch: 'dining', tier: 1, cost: 15, unlocks: ['beachBar'], blurb: 'Drinks on the shore' },
-  { id: 'pool', name: 'Pool', branch: 'leisure', tier: 1, cost: 20, unlocks: ['pool'], blurb: 'Free fun and comfort' },
-  { id: 'giftShop', name: 'Gift Shop', branch: 'leisure', tier: 1, cost: 12, unlocks: ['giftShop'], blurb: 'Souvenirs for every budget' },
-  { id: 'watersports', name: 'Watersports', branch: 'leisure', tier: 1, cost: 14, unlocks: ['kayakRental'], blurb: 'Kayak tours on calm water' },
-  { id: 'excursions', name: 'Excursions', branch: 'operations', tier: 1, cost: 20, unlocks: ['excursionPier'], blurb: 'Boat tours to the sea life' },
-  // Tier 2
-  { id: 'tallBuildings', name: 'Tall Buildings', branch: 'hospitality', tier: 2, cost: 40, unlocks: [], blurb: 'Room buildings up to 6 floors' },
-  { id: 'gardenBungalows', name: 'Garden Bungalows', branch: 'hospitality', tier: 2, cost: 60, unlocks: ['gardenBungalows'], minStars: 3, blurb: 'Premium rooms in a quiet garden' },
-  { id: 'restaurants', name: 'Themed Restaurants', branch: 'dining', tier: 2, cost: 60, unlocks: ['italianRestaurant', 'seafoodRestaurant', 'asianRestaurant'], minStars: 3, blurb: 'Italian, Seafood and Asian' },
-  { id: 'gym', name: 'Gym', branch: 'leisure', tier: 2, cost: 45, unlocks: ['gym'], blurb: 'Comfort and a little fun' },
-  { id: 'spa', name: 'Spa', branch: 'leisure', tier: 2, cost: 65, unlocks: ['spa'], minStars: 3, blurb: 'Premium comfort and rest' },
-  { id: 'boutique', name: 'Boutique', branch: 'leisure', tier: 2, cost: 50, unlocks: ['boutique'], minStars: 3, blurb: 'Premium shopping' },
-  { id: 'kidsClub', name: 'Kids’ Club', branch: 'leisure', tier: 2, cost: 45, unlocks: ['kidsClub'], blurb: 'Keeps families happy' },
-  { id: 'beachClub', name: 'Beach Club', branch: 'dining', tier: 2, cost: 50, unlocks: ['beachClub'], blurb: 'Daybeds and drinks on the sand' },
-  // Tier 3
-  { id: 'suites', name: 'Suites', branch: 'hospitality', tier: 3, cost: 90, unlocks: ['suites'], minStars: 4, blurb: 'Luxury rooms VIPs expect' },
-  { id: 'fineDining', name: 'Fine Dining', branch: 'dining', tier: 3, cost: 90, unlocks: ['fineDining'], minStars: 4, blurb: 'Luxury meals' },
-  { id: 'movieTheater', name: 'Movie Theater', branch: 'leisure', tier: 3, cost: 70, unlocks: ['movieTheater'], blurb: 'Big crowds, rainy-day fun' },
-  { id: 'conferenceHall', name: 'Conference Hall', branch: 'operations', tier: 3, cost: 80, unlocks: ['conferenceHall'], minStars: 3, blurb: 'Brings business guests' },
-  // Tier 4
-  { id: 'waterVillas', name: 'Water Villas', branch: 'hospitality', tier: 4, cost: 140, unlocks: ['waterVillas'], minStars: 4.5, blurb: 'The most luxurious rooms' },
-  { id: 'helipad', name: 'Helipad', branch: 'operations', tier: 4, cost: 120, unlocks: ['helipad'], minStars: 4, blurb: 'VIPs fly in' },
-  { id: 'marina', name: 'Marina', branch: 'leisure', tier: 4, cost: 120, unlocks: ['marina'], minStars: 4, blurb: 'Yacht trips' },
-  { id: 'nightclub', name: 'Nightclub', branch: 'leisure', tier: 3, cost: 100, unlocks: ['nightclub'], minStars: 3, blurb: 'Party groups love it; neighbours don’t' },
-  { id: 'diveShop', name: 'Dive Shop', branch: 'operations', tier: 2, cost: 55, unlocks: ['diveShop'], minStars: 3, blurb: 'Dive trips from the shore' },
-  // Upgrades (Pass 9): they make the whole resort better instead of unlocking a building.
-  { id: 'betterBeds', name: 'Better Beds', branch: 'hospitality', tier: 1, cost: 16, unlocks: [], blurb: 'Every room match +5' },
-  { id: 'suppliers', name: 'Bulk Suppliers', branch: 'dining', tier: 1, cost: 16, unlocks: [], blurb: 'Supplies cost a quarter less' },
-  { id: 'brochures', name: 'Travel Brochures', branch: 'operations', tier: 1, cost: 18, unlocks: [], blurb: '1 more party every month' },
-  { id: 'rooftops', name: 'Rooftop Pools', branch: 'hospitality', tier: 2, cost: 35, unlocks: [], needs: ['pool'], blurb: 'A pool on top of your rooms (bolt-on)' },
-  { id: 'solarPower', name: 'Solar Power', branch: 'operations', tier: 2, cost: 30, unlocks: [], blurb: 'Solar panels cut upkeep by a third (bolt-on)' },
-  { id: 'stormShutters', name: 'Storm Shutters', branch: 'operations', tier: 2, cost: 25, unlocks: [], blurb: 'Storms do no damage' },
-  { id: 'happyHour', name: 'Happy Hour', branch: 'dining', tier: 2, cost: 30, unlocks: [], needs: ['beachBar'], blurb: 'Bars and clubs fill up after 17:00' },
-  { id: 'golfCarts', name: 'Golf Carts', branch: 'operations', tier: 2, cost: 45, unlocks: [], needs: ['frontDesk'], blurb: 'Guests cross the island 40% faster' },
-  { id: 'loyalty', name: 'Loyalty Card', branch: 'hospitality', tier: 3, cost: 70, unlocks: [], needs: ['betterBeds', 'brochures'], blurb: '3 more parties every month' },
-  { id: 'chefSchool', name: 'Chef School', branch: 'dining', tier: 3, cost: 60, unlocks: [], needs: ['suppliers', 'restaurants'], blurb: 'Every meal is more filling and better liked' },
-  { id: 'ecoResort', name: 'Eco Resort', branch: 'operations', tier: 4, cost: 100, unlocks: [], needs: ['solarPower', 'stormShutters'], blurb: 'All upkeep a quarter less' },
+  // Rooms: better rooms, and what goes in the Main Building's.
+  { id: 'standardRooms', name: 'Standard Rooms', branch: 'rooms', cost: 18, unlocks: ['standardRooms'], blurb: 'Mid-class rooms couples expect' },
+  { id: 'gardenBungalows', name: 'Garden Bungalows', branch: 'rooms', cost: 60, unlocks: ['gardenBungalows'], needs: ['standardRooms'], minStars: 3, blurb: 'Premium rooms in the green' },
+  { id: 'suites', name: 'Suites', branch: 'rooms', cost: 90, unlocks: ['suites'], needs: ['gardenBungalows'], minStars: 4, blurb: 'Luxury rooms VIPs expect' },
+  { id: 'waterVillas', name: 'Water Villas', branch: 'rooms', cost: 140, unlocks: ['waterVillas'], needs: ['suites'], minStars: 4.5, blurb: 'The finest rooms, over the sea' },
+  { id: 'tallBuildings', name: 'Tall Buildings', branch: 'rooms', cost: 40, unlocks: [], needs: ['standardRooms'], blurb: 'Room buildings up to 6 floors' },
+  { id: 'rooftops', name: 'Rooftop Pools', branch: 'rooms', cost: 35, unlocks: [], needs: ['tallBuildings', 'pool'], blurb: 'A pool on top of your rooms' },
+  { id: 'ensuite', name: 'Bathrooms', branch: 'rooms', cost: 14, unlocks: [], blurb: 'Main Building: a bathroom in the room' },
+  { id: 'jacuzzis', name: 'Jacuzzis', branch: 'rooms', cost: 45, unlocks: [], needs: ['ensuite'], blurb: 'Main Building: for Superior rooms and Suites' },
+  { id: 'betterBeds', name: 'Better Beds', branch: 'rooms', cost: 16, unlocks: [], blurb: 'Every room match +5' },
+  { id: 'roomComforts', name: 'Room Comforts', branch: 'rooms', cost: 26, unlocks: [], needs: ['betterBeds'], blurb: 'Main Building: sofas, TVs, pianos, Lounge' },
+  { id: 'minibars', name: 'Minibars', branch: 'rooms', cost: 24, unlocks: [], needs: ['roomComforts'], blurb: 'Main Building: a cold drink in the room' },
+  // Food and drinks.
+  { id: 'suppliers', name: 'Bulk Suppliers', branch: 'food', cost: 16, unlocks: [], blurb: 'Supplies cost a quarter less' },
+  { id: 'restaurants', name: 'Themed Restaurants', branch: 'food', cost: 60, unlocks: ['italianRestaurant', 'seafoodRestaurant', 'asianRestaurant'], needs: ['suppliers'], minStars: 3, blurb: 'Italian, Seafood and Asian' },
+  { id: 'fineDining', name: 'Fine Dining', branch: 'food', cost: 90, unlocks: ['fineDining'], needs: ['restaurants'], minStars: 4, blurb: 'Luxury meals' },
+  { id: 'chefSchool', name: 'Chef School', branch: 'food', cost: 60, unlocks: [], needs: ['restaurants'], blurb: 'Every meal fills and pleases more' },
+  { id: 'beachBar', name: 'Beach Bar', branch: 'food', cost: 15, unlocks: ['beachBar'], blurb: 'Drinks on the shore' },
+  { id: 'lobbyBar', name: 'Lobby Bar', branch: 'food', cost: 22, unlocks: [], needs: ['beachBar'], blurb: 'Main Building: a bar inside' },
+  { id: 'beachClub', name: 'Beach Club', branch: 'food', cost: 50, unlocks: ['beachClub'], needs: ['beachBar'], blurb: 'Daybeds and drinks on the sand' },
+  { id: 'happyHour', name: 'Happy Hour', branch: 'food', cost: 30, unlocks: [], needs: ['beachBar'], blurb: 'Bars fill up after 17:00' },
+  { id: 'nightclub', name: 'Nightclub', branch: 'food', cost: 100, unlocks: ['nightclub'], needs: ['happyHour'], minStars: 3, blurb: 'Party groups love it; neighbours don’t' },
+  // Decoration packs.
+  { id: 'beachStyle', name: 'Beach Life', branch: 'decor', cost: 10, unlocks: ['sandcastle', 'lifeRing'], blurb: 'Sandcastles and life rings' },
+  { id: 'luauNight', name: 'Luau Night', branch: 'decor', cost: 12, unlocks: ['firePit', 'leiStand'], blurb: 'Fire pit and lei stand' },
+  { id: 'carnival', name: 'Carnival', branch: 'decor', cost: 12, unlocks: ['steelDrums', 'boatPlanter'], blurb: 'Steel drums and flower boats' },
+  { id: 'pirateCove', name: 'Pirate Cove', branch: 'decor', cost: 22, unlocks: ['treasureChest', 'cannon', 'pirateMast'], needs: ['carnival'], blurb: 'Treasure, a cannon, a black flag' },
+  { id: 'grandClassic', name: 'Grand Classic', branch: 'decor', cost: 18, unlocks: ['roseUrn', 'clockTower'], blurb: 'Rose urns and a street clock' },
+  { id: 'fountains', name: 'Marble and Water', branch: 'decor', cost: 26, unlocks: ['fountain', 'marbleStatue'], needs: ['grandClassic'], blurb: 'A fountain and a statue' },
+  { id: 'stylists', name: 'Stylists', branch: 'decor', cost: 40, unlocks: [], needs: ['fountains'], blurb: 'Themed areas look even better' },
+  { id: 'zenGarden', name: 'Zen Garden', branch: 'decor', cost: 22, unlocks: ['stoneLantern', 'bonsai', 'bambooFountain'], needs: ['tropicalGarden'], blurb: 'Lanterns, bonsai and bamboo' },
+  { id: 'moonGate', name: 'Moon Gate', branch: 'decor', cost: 24, unlocks: ['moonGate'], needs: ['zenGarden'], blurb: 'The showpiece of a Zen garden' },
+  // Nature packages.
+  { id: 'tropicalGarden', name: 'Tropical Garden', branch: 'nature', cost: 10, unlocks: ['fernCluster', 'flowerArch', 'topiary'], blurb: 'Ferns, topiary, a flower arch' },
+  { id: 'waterFeatures', name: 'Water Features', branch: 'nature', cost: 24, unlocks: ['koiPond', 'rockFall'], needs: ['tropicalGarden'], blurb: 'A koi pond and a waterfall' },
+  { id: 'wildlife', name: 'Wildlife', branch: 'nature', cost: 24, unlocks: ['flamingos', 'parrotPerch'], needs: ['tropicalGarden'], blurb: 'Flamingos and parrots' },
+  { id: 'natureReserve', name: 'Nature Reserve', branch: 'nature', cost: 50, unlocks: [], needs: ['wildlife'], blurb: 'Sea views and jungle please twice as much' },
+  { id: 'gardeners', name: 'Gardeners', branch: 'nature', cost: 22, unlocks: [], needs: ['tropicalGarden'], blurb: 'Decoration wears out far slower' },
+  { id: 'solarPower', name: 'Solar Power', branch: 'nature', cost: 30, unlocks: [], blurb: 'Solar panels cut upkeep by a third' },
+  { id: 'stormShutters', name: 'Storm Shutters', branch: 'nature', cost: 25, unlocks: [], needs: ['solarPower'], blurb: 'Storms do no damage' },
+  { id: 'ecoResort', name: 'Eco Resort', branch: 'nature', cost: 100, unlocks: [], needs: ['stormShutters'], blurb: 'All upkeep a quarter less' },
+  // Fun: things to do and buy.
+  { id: 'pool', name: 'Pool', branch: 'fun', cost: 20, unlocks: ['pool'], blurb: 'Free fun and comfort' },
+  { id: 'gym', name: 'Gym', branch: 'fun', cost: 45, unlocks: ['gym'], needs: ['pool'], blurb: 'Comfort and a little fun' },
+  { id: 'spa', name: 'Spa', branch: 'fun', cost: 65, unlocks: ['spa'], needs: ['pool'], minStars: 3, blurb: 'Premium comfort and rest' },
+  { id: 'kidsClub', name: 'Kids’ Club', branch: 'fun', cost: 45, unlocks: ['kidsClub'], needs: ['pool'], blurb: 'Keeps families happy' },
+  { id: 'movieTheater', name: 'Movie Theater', branch: 'fun', cost: 70, unlocks: ['movieTheater'], needs: ['kidsClub'], blurb: 'Big crowds, rainy-day fun' },
+  { id: 'giftShop', name: 'Gift Shop', branch: 'fun', cost: 12, unlocks: ['giftShop'], blurb: 'Souvenirs for every budget' },
+  { id: 'boutique', name: 'Boutique', branch: 'fun', cost: 50, unlocks: ['boutique'], needs: ['giftShop'], minStars: 3, blurb: 'Premium shopping' },
+  { id: 'watersports', name: 'Watersports', branch: 'fun', cost: 14, unlocks: ['kayakRental'], blurb: 'Kayak tours on calm water' },
+  { id: 'diveShop', name: 'Dive Shop', branch: 'fun', cost: 55, unlocks: ['diveShop'], needs: ['watersports'], minStars: 3, blurb: 'Dive trips from the shore' },
+  { id: 'marina', name: 'Marina', branch: 'fun', cost: 120, unlocks: ['marina'], needs: ['diveShop'], minStars: 4, blurb: 'Yacht trips' },
+  // Running the resort.
+  { id: 'frontDesk', name: 'Front Desk', branch: 'resort', cost: 15, unlocks: ['frontDesk'], blurb: 'Auto-assign and longer patience' },
+  { id: 'golfCarts', name: 'Golf Carts', branch: 'resort', cost: 45, unlocks: [], needs: ['frontDesk'], blurb: 'Guests get around 40% faster' },
+  { id: 'conferenceHall', name: 'Conference Hall', branch: 'resort', cost: 80, unlocks: ['conferenceHall'], needs: ['frontDesk'], minStars: 3, blurb: 'Brings business guests' },
+  { id: 'helipad', name: 'Helipad', branch: 'resort', cost: 120, unlocks: ['helipad'], needs: ['conferenceHall'], minStars: 4, blurb: 'VIPs fly in' },
+  { id: 'brochures', name: 'Travel Brochures', branch: 'resort', cost: 18, unlocks: [], blurb: '1 more party every month' },
+  { id: 'loyalty', name: 'Loyalty Card', branch: 'resort', cost: 70, unlocks: [], needs: ['brochures', 'betterBeds'], blurb: '3 more parties every month' },
+  { id: 'excursions', name: 'Excursions', branch: 'resort', cost: 20, unlocks: ['excursionPier'], blurb: 'Boat tours to the sea life' },
 ];
 
-/** Nodes of the tier below needed before a node of tier ≥ 2. */
-export const GATE_COUNT = 2;
 /** Points a Research Office adds each night. */
 export const OFFICE_POINTS = 4;
 
@@ -101,10 +118,6 @@ export class Research {
 
   status(node: ResearchNode, stars: number): NodeStatus {
     if (this.done.has(node.id)) return { state: 'done' };
-    if (node.tier >= 2) {
-      const below = NODES.filter((n) => n.tier === node.tier - 1 && this.done.has(n.id)).length;
-      if (below < GATE_COUNT) return { state: 'locked', reason: `Needs ${GATE_COUNT} tier ${node.tier - 1} topics (${below}/${GATE_COUNT})` };
-    }
     const first = (node.needs ?? []).filter((id) => !this.done.has(id));
     if (first.length) return { state: 'locked', reason: `Research ${first.map((id) => NODES.find((n) => n.id === id)!.name).join(' and ')} first` };
     if (node.minStars && stars < node.minStars) return { state: 'locked', reason: `Needs a ★${node.minStars} rating` };

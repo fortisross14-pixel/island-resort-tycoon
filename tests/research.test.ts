@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { NODES, OFFICE_POINTS, RESEARCHABLE, nodeFor } from '../src/sim/research';
+import { ITEMS, USES } from '../src/sim/mainBuilding';
+import { layoutOf } from '../src/ui/researchTree';
+import { BRANCH_LIST, NODES, OFFICE_POINTS, RESEARCHABLE, nodeFor } from '../src/sim/research';
 import { SECONDS_PER_GAME_HOUR, Sim, TICK } from '../src/sim/sim';
 import { World } from '../src/sim/world';
 
@@ -39,12 +41,11 @@ describe('research', () => {
     expect(sim.isUnlocked('spa')).toBe(true);
   });
 
-  it('tier 2 needs two tier-1 topics, and premium topics need ★3', () => {
+  it('topics grow from the ones before them, and premium topics need ★3', () => {
     const { sim } = island();
     sim.research.points = 1000;
-    expect(sim.researchTopic('gym')).toEqual({ ok: false, reason: 'Needs 2 tier 1 topics (0/2)' });
-    sim.researchTopic('giftShop');
-    sim.researchTopic('beachBar');
+    expect(sim.researchTopic('gym')).toEqual({ ok: false, reason: 'Research Pool first' });
+    sim.researchTopic('pool');
     expect(sim.researchTopic('gym').ok).toBe(true); // mid class: no star gate
     // The rating starts at 2.5, below the ★3 needed for the Spa.
     expect(sim.rating).toBeLessThan(3);
@@ -52,6 +53,22 @@ describe('research', () => {
     for (let i = 0; i < 20; i++)
       sim.reviews.push({ id: 1000 + i, day: 1, guestType: 'couple', stars: 5, text: '', buildingId: null });
     expect(sim.researchTopic('spa').ok).toBe(true);
+  });
+
+  it('has six trees, each with somewhere to start, and one place per topic', () => {
+    for (const b of BRANCH_LIST) {
+      const mine = NODES.filter((n) => n.branch === b);
+      expect(mine.length, b).toBeGreaterThan(5);
+      expect(mine.some((n) => !n.needs), b).toBe(true);
+      const { at } = layoutOf(b);
+      expect(at.size, b).toBe(mine.length);
+      expect(new Set([...at.values()].map((s) => `${s.col},${s.row}`)).size, b).toBe(mine.length);
+    }
+    expect(new Set(NODES.map((n) => n.id)).size).toBe(NODES.length);
+  });
+
+  it('every room, furniture and add-on that asks for a topic asks for a real one', () => {
+    for (const d of [...Object.values(ITEMS), ...Object.values(USES)]) if (d.topic) expect(NODES.some((n) => n.id === d.topic), d.name).toBe(true);
   });
 
   it('cannot research without enough points, or twice', () => {

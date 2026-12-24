@@ -666,6 +666,7 @@ export class Game {
     const key = `${r.points}|${this.sim.rating.toFixed(2)}|${this.sim.progression}|${this.sim.researchNodes.filter((n) => n.status.state === 'done').length}`;
     if (!force && key === this.researchKey) return;
     this.researchKey = key;
+    this.sim.appealUpgrades();
     this.hud.setResearch(r.points, this.sim.researchNodes);
     this.updateLocks();
   }

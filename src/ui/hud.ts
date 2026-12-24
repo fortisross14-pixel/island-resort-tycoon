@@ -2,10 +2,12 @@ import { SLOTS, SLOT_NAMES, type Slot } from '../sim/activities';
 import { ROLES, ROLE_JOBS, ROLE_NAMES, type Role } from '../sim/staff';
 import { MAINTENANCE_EFFECT, MAINTENANCE_LEVELS, MAINTENANCE_NAMES, type MaintenanceLevel } from '../sim/ratings';
 import { yearOf } from '../sim/calendar';
-import { BUILDINGS, BUILDING_KINDS, PATH_COST, QUALITY_NAMES, RATING_CATEGORIES, RATING_NAMES, type BuildingKind, type RatingCategory } from '../sim/buildings';
+import { BUILDINGS, BUILDING_KINDS, CLASHES, DECOR_THEMES, PATH_COST, QUALITY_NAMES, RATING_CATEGORIES, RATING_NAMES, THEME_NAMES, type BuildingKind, type DecorTheme, type RatingCategory } from '../sim/buildings';
 import { nodeFor } from '../sim/research';
 import { WISHES, type Wish } from '../sim/match';
-import { BRANCHES, GATE_COUNT, type NodeStatus, type ResearchNode } from '../sim/research';
+import type { Branch, NodeStatus, ResearchNode } from '../sim/research';
+import { LIKES } from '../sim/ratings';
+import { tabsHtml, treeHtml } from './researchTree';
 import { GUEST_TYPES, PATIENCE_SECONDS, type Guest } from '../sim/sim';
 
 export type TrayItem = BuildingKind | 'path' | 'land' | 'bulldoze' | 'beach';
@@ -155,6 +157,30 @@ const ICONS: Record<TrayItem, string> = {
   flowerBed: '<svg viewBox="0 0 32 32"><rect x="4" y="22" width="24" height="6" rx="2" fill="#8a5a3a"/><circle cx="10" cy="18" r="5" fill="#3f9a52"/><circle cx="22" cy="18" r="5" fill="#2f7d3a"/><circle cx="16" cy="15" r="5" fill="#3f9a52"/><circle cx="10" cy="15" r="2.5" fill="#ff3f6c"/><circle cx="17" cy="12" r="2.5" fill="#ffd23d"/><circle cx="23" cy="16" r="2.5" fill="#ff5fa2"/></svg>',
   tikiTorch: '<svg viewBox="0 0 32 32"><rect x="15" y="12" width="2.5" height="17" fill="#6b4a2a"/><rect x="13.5" y="9" width="5.5" height="4" fill="#3d2a18"/><path d="M16.2 2 C19 5 19 8 16.2 9 C13.5 8 13.5 5 16.2 2Z" fill="#ffb02e"/></svg>',
   surfboardRack: '<svg viewBox="0 0 32 32"><ellipse cx="9" cy="16" rx="3" ry="12" fill="#ff7a59"/><ellipse cx="16" cy="16" rx="3" ry="12" fill="#ffd23d"/><ellipse cx="23" cy="16" rx="3" ry="12" fill="#4fc6e8"/><rect x="4" y="18" width="24" height="2.5" fill="#7d5534"/></svg>',
+  fernCluster: '<svg viewBox="0 0 32 32"><path d="M16 28C15 18 9 12 4 12M16 28C16 17 13 8 12 4M16 28C17 17 20 9 22 5M16 28C18 18 24 13 28 13" fill="none" stroke="#3f9a52" stroke-width="3.4" stroke-linecap="round"/><path d="M16 28C14 22 9 19 5 20M16 28C18 22 23 19 27 20" fill="none" stroke="#5fb857" stroke-width="3" stroke-linecap="round"/></svg>',
+  flowerArch: '<svg viewBox="0 0 32 32"><path d="M7 29V14a9 9 0 0 1 18 0v15" fill="none" stroke="#3f9a52" stroke-width="5" stroke-linecap="round"/><circle cx="7" cy="24" r="2.4" fill="#ff7fa8"/><circle cx="7" cy="16" r="2.4" fill="#fff"/><circle cx="11" cy="8" r="2.4" fill="#ffd23d"/><circle cx="18" cy="6" r="2.4" fill="#ff7fa8"/><circle cx="24" cy="11" r="2.4" fill="#fff"/><circle cx="25" cy="19" r="2.4" fill="#ffd23d"/><circle cx="25" cy="26" r="2.4" fill="#ff7fa8"/></svg>',
+  topiary: '<svg viewBox="0 0 32 32"><rect x="15" y="8" width="2" height="16" fill="#8c5730"/><circle cx="16" cy="7" r="3.6" fill="#3f9a52"/><circle cx="16" cy="13" r="5" fill="#3f9a52"/><circle cx="16" cy="20" r="5.6" fill="#3a8f45"/><rect x="10" y="24" width="12" height="6" rx="1" fill="#e0704f"/></svg>',
+  koiPond: '<svg viewBox="0 0 32 32"><ellipse cx="16" cy="18" rx="13" ry="9" fill="#b9b5a8"/><ellipse cx="16" cy="18" rx="10.5" ry="6.8" fill="#4fc6e8"/><ellipse cx="12" cy="17" rx="3.6" ry="1.6" fill="#ff7a2f"/><path d="M8.6 17l-2.4-1.6v3.2z" fill="#ff7a2f"/><ellipse cx="20" cy="20" rx="3.2" ry="1.4" fill="#fff"/><circle cx="21" cy="14.5" r="2.2" fill="#3f9a52"/></svg>',
+  rockFall: '<svg viewBox="0 0 32 32"><path d="M5 28L8 12l6-7h6l5 8 3 15z" fill="#b9b5a8"/><rect x="13" y="7" width="6" height="17" rx="2" fill="#9fe2f5"/><ellipse cx="16" cy="26" rx="11" ry="4" fill="#4fc6e8"/><circle cx="7" cy="24" r="3" fill="#6f9a4f"/></svg>',
+  flamingos: '<svg viewBox="0 0 32 32"><path d="M15 18v11" fill="none" stroke="#e0607f" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="16" cy="16" rx="6.5" ry="4.6" fill="#ff7fa8"/><path d="M21 15c4-2 3-6 0-7s-2-5 1-5" fill="none" stroke="#ff94b8" stroke-width="2.6" stroke-linecap="round"/><circle cx="22" cy="4" r="2" fill="#ff7fa8"/><path d="M23.5 3.5l3.5 2-3 1z" fill="#2a2d38"/></svg>',
+  parrotPerch: '<svg viewBox="0 0 32 32"><rect x="4" y="21" width="24" height="2.4" rx="1" fill="#8c5730"/><rect x="15" y="21" width="2" height="9" fill="#8c5730"/><ellipse cx="16" cy="14" rx="5" ry="7" fill="#e0393b"/><circle cx="16" cy="7" r="4" fill="#e0393b"/><path d="M19 6l4 2-3 2.4z" fill="#2a2d38"/><ellipse cx="13" cy="15" rx="2.4" ry="5" fill="#2e6fd6"/><circle cx="17" cy="6" r="1" fill="#fff"/></svg>',
+  sandcastle: '<svg viewBox="0 0 32 32"><path d="M4 28V15h3v-3h3v3h3V9h6v6h3v-3h3v3h3v13z" fill="#e6c98d"/><rect x="14" y="21" width="4" height="7" rx="2" fill="#a8834c"/><rect x="15.4" y="3" width="1.2" height="7" fill="#8c5730"/><path d="M16.6 3l5 2-5 2z" fill="#ff5f4f"/></svg>',
+  lifeRing: '<svg viewBox="0 0 32 32"><rect x="15" y="2" width="2.4" height="28" fill="#d8cdb8"/><circle cx="16" cy="14" r="7.4" fill="none" stroke="#fff" stroke-width="4.6"/><circle cx="16" cy="14" r="7.4" fill="none" stroke="#e0393b" stroke-width="4.6" stroke-dasharray="5.8 5.8"/></svg>',
+  firePit: '<svg viewBox="0 0 32 32"><path d="M16 4c5 5 7 8 7 12a7 7 0 0 1-14 0c0-3 2-4 3-7 2 1 3 2 3 4 2-2 2-5 1-9z" fill="#ff8a2f"/><path d="M16 13c3 3 3 4 3 6a3 3 0 0 1-6 0c0-2 2-3 3-6z" fill="#ffd23d"/><circle cx="7" cy="25" r="3" fill="#8d897c"/><circle cx="13" cy="25" r="3" fill="#8d897c"/><circle cx="19" cy="25" r="3" fill="#8d897c"/><circle cx="25" cy="25" r="3" fill="#8d897c"/></svg>',
+  leiStand: '<svg viewBox="0 0 32 32"><path d="M3 12L16 4l13 8z" fill="#d9b46a"/><rect x="5" y="12" width="2" height="16" fill="#8c5730"/><rect x="25" y="12" width="2" height="16" fill="#8c5730"/><rect x="4" y="20" width="24" height="8" rx="1" fill="#c9965f"/><circle cx="11" cy="15.5" r="2.6" fill="none" stroke="#ff7fa8" stroke-width="1.8"/><circle cx="16" cy="15.5" r="2.6" fill="none" stroke="#ffd23d" stroke-width="1.8"/><circle cx="21" cy="15.5" r="2.6" fill="none" stroke="#b56bff" stroke-width="1.8"/></svg>',
+  steelDrums: '<svg viewBox="0 0 32 32"><path d="M3 11h12l-2 9H5z" fill="#2e8fe0"/><path d="M17 11h12l-2 9h-8z" fill="#ff7a59"/><ellipse cx="9" cy="11" rx="6" ry="2.4" fill="#dfe5ea"/><ellipse cx="23" cy="11" rx="6" ry="2.4" fill="#dfe5ea"/><path d="M6 20v9M12 20v9M20 20v9M26 20v9" fill="none" stroke="#9aa3ab" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  boatPlanter: '<svg viewBox="0 0 32 32"><path d="M3 17h26l-4 10H8z" fill="#2ec4b6"/><rect x="3" y="15.5" width="26" height="2.4" fill="#fff"/><circle cx="9" cy="12" r="4" fill="#3f9a52"/><circle cx="16" cy="10" r="4.6" fill="#3f9a52"/><circle cx="23" cy="12" r="4" fill="#3f9a52"/><circle cx="9" cy="10" r="2" fill="#ff3f6c"/><circle cx="16" cy="8" r="2.2" fill="#ffd23d"/><circle cx="23" cy="10" r="2" fill="#ff7fa8"/></svg>',
+  treasureChest: '<svg viewBox="0 0 32 32"><path d="M5 13c0-6 4-8 11-8s11 2 11 8z" fill="#8c5730"/><rect x="5" y="15" width="22" height="12" rx="1" fill="#7a4a26"/><rect x="8" y="12" width="16" height="4" rx="2" fill="#ffd23d"/><rect x="9" y="5" width="2.4" height="22" fill="#f2b441"/><rect x="21" y="5" width="2.4" height="22" fill="#f2b441"/><rect x="14" y="17" width="4" height="5" rx="1" fill="#f2b441"/></svg>',
+  cannon: '<svg viewBox="0 0 32 32"><g transform="rotate(-14 16 14)"><rect x="6" y="9" width="22" height="8" rx="2" fill="#3b4148"/></g><circle cx="6" cy="16" r="3" fill="#3b4148"/><path d="M4 18h18v5H6z" fill="#8c5730"/><circle cx="9" cy="25" r="4" fill="#5b3519"/><circle cx="19" cy="25" r="4" fill="#5b3519"/><circle cx="27" cy="26" r="2.6" fill="#2a2d38"/></svg>',
+  pirateMast: '<svg viewBox="0 0 32 32"><rect x="15" y="2" width="2" height="28" fill="#7a4a26"/><rect x="17" y="2" width="10" height="7" fill="#2a2d38"/><circle cx="22" cy="5" r="1.8" fill="#fff"/><rect x="20" y="7" width="4" height="1" fill="#fff"/><rect x="6" y="14" width="20" height="11" rx="1" fill="#efe3cb"/><rect x="9" y="14" width="3" height="11" fill="#c9402f"/><rect x="20" y="14" width="3" height="11" fill="#c9402f"/><rect x="11" y="10" width="10" height="3" rx="1" fill="#8c5730"/></svg>',
+  stoneLantern: '<svg viewBox="0 0 32 32"><path d="M5 13L16 5l11 8z" fill="#a29d8e"/><rect x="11" y="13" width="10" height="7" fill="#f6d98b"/><rect x="9" y="20" width="14" height="2.4" fill="#b9b5a8"/><rect x="14" y="22" width="4" height="5" fill="#b9b5a8"/><rect x="10" y="27" width="12" height="3" rx="1" fill="#b9b5a8"/><rect x="15" y="2.6" width="2" height="3.4" fill="#b9b5a8"/></svg>',
+  bambooFountain: '<svg viewBox="0 0 32 32"><rect x="6" y="5" width="2.6" height="24" fill="#a9b85a"/><rect x="10" y="8" width="2.6" height="21" fill="#a9b85a"/><path d="M9 9L21 14" fill="none" stroke="#c2cf72" stroke-width="3.2" stroke-linecap="round"/><path d="M21 15v7" fill="none" stroke="#9fe2f5" stroke-width="2" stroke-linecap="round"/><path d="M13 21h16l-2.4 8H15.4z" fill="#b9b5a8"/><ellipse cx="21" cy="21" rx="8" ry="2.2" fill="#4fc6e8"/></svg>',
+  bonsai: '<svg viewBox="0 0 32 32"><path d="M16 24c0-5-4-6-1-10" fill="none" stroke="#8c5730" stroke-width="2.6" stroke-linecap="round"/><ellipse cx="12" cy="13" rx="7" ry="3.6" fill="#3a7f45"/><ellipse cx="20" cy="9" rx="6.4" ry="3.4" fill="#3a7f45"/><ellipse cx="22" cy="16" rx="5" ry="2.6" fill="#4f9a5a"/><rect x="8" y="24" width="16" height="5" rx="1" fill="#3b6e8f"/></svg>',
+  moonGate: '<svg viewBox="0 0 32 32"><path fill-rule="evenodd" d="M3 8h26v21H3zM16 11a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z" fill="#f3efe4"/><path d="M1 8.6L4 4h24l3 4.6z" fill="#54606b"/><circle cx="5" cy="27" r="2.4" fill="#6f9a4f"/><circle cx="27" cy="27" r="2.4" fill="#ff7fa8"/></svg>',
+  fountain: '<svg viewBox="0 0 32 32"><path d="M16 5c-4 0-5 4-5 6M16 5c4 0 5 4 5 6M10 14c-3 1-4 4-4 8M22 14c3 1 4 4 4 8" fill="none" stroke="#4fc6e8" stroke-width="1.8" stroke-linecap="round"/><rect x="14.6" y="8" width="2.8" height="16" fill="#b9b5a8"/><path d="M9 13h14l-3 3h-8z" fill="#f3efe4"/><path d="M2 23h28l-3 6H5z" fill="#f3efe4"/><ellipse cx="16" cy="23" rx="14" ry="2.6" fill="#4fc6e8"/></svg>',
+  marbleStatue: '<svg viewBox="0 0 32 32"><path d="M7 14C9 6 17 3 24 9c-1 1-3 1-4 1-1 4-4 6-9 6 1-1 2-2 2-3-2 0-4 0-6 1z" fill="#dfe9ee"/><rect x="11" y="17" width="10" height="9" fill="#f3efe4"/><rect x="9" y="15" width="14" height="2.4" fill="#e2dccb"/><rect x="8" y="26" width="16" height="3.4" fill="#e2dccb"/></svg>',
+  clockTower: '<svg viewBox="0 0 32 32"><rect x="15" y="14" width="2.4" height="14" fill="#2c4a4a"/><rect x="11" y="27" width="10" height="3" rx="1" fill="#2c4a4a"/><circle cx="16" cy="9.5" r="7.4" fill="#2c4a4a"/><circle cx="16" cy="9.5" r="5.6" fill="#f6d98b"/><path d="M16 9.5V6M16 9.5h2.6" fill="none" stroke="#2a2d38" stroke-width="1.4" stroke-linecap="round"/><circle cx="16" cy="20" r="1.8" fill="#f2b441"/></svg>',
+  roseUrn: '<svg viewBox="0 0 32 32"><circle cx="16" cy="10" r="7.6" fill="#3a7f45"/><circle cx="12" cy="9" r="2.6" fill="#d6304f"/><circle cx="18" cy="6" r="2.6" fill="#ff9db4"/><circle cx="20" cy="11" r="2.6" fill="#d6304f"/><circle cx="15" cy="12.4" r="2.4" fill="#ff9db4"/><path d="M8 16h16c0 5-3 7-6 8v2h4v3H10v-3h4v-2c-3-1-6-3-6-8z" fill="#f3efe4"/></svg>',
   tikiTotem: '<svg viewBox="0 0 32 32"><rect x="10" y="4" width="12" height="25" fill="#8e5d33"/><rect x="8" y="3" width="16" height="3" fill="#2e9e4f"/><rect x="12" y="9" width="3" height="3" fill="#f2deaa"/><rect x="17" y="9" width="3" height="3" fill="#f2deaa"/><rect x="12" y="14" width="8" height="2" fill="#c0392b"/><rect x="12" y="19" width="3" height="3" fill="#f2deaa"/><rect x="17" y="19" width="3" height="3" fill="#f2deaa"/><rect x="12" y="24" width="8" height="2" fill="#c0392b"/></svg>',
   hammocks: '<svg viewBox="0 0 32 32"><rect x="4" y="8" width="2.5" height="20" fill="#9b6b43"/><rect x="25.5" y="8" width="2.5" height="20" fill="#9b6b43"/><path d="M6 12 Q16 26 26 12 Q16 20 6 12Z" fill="#e64a8a"/><path d="M8 14 Q16 21 24 14" stroke="#ffd23d" stroke-width="1.5" fill="none"/></svg>',
   bunting: '<svg viewBox="0 0 32 32"><rect x="3" y="6" width="2" height="22" fill="#ddd"/><rect x="27" y="6" width="2" height="22" fill="#ddd"/><path d="M4 8 Q16 16 28 8" stroke="#888" fill="none"/><path d="M7 9.5 L11 11.5 L8 16Z" fill="#ff3f6c"/><path d="M12 12 L16 12.5 L14 17Z" fill="#ffd23d"/><path d="M17 12.5 L21 12 L19 17Z" fill="#2ec4b6"/><path d="M22 11.5 L26 9.5 L24.5 15Z" fill="#7a5cff"/></svg>',
@@ -241,6 +267,22 @@ export function categoryOf(item: TrayItem): Category {
   return BUILDINGS[item].family as Category;
 }
 
+type DecorTopic = DecorTheme | 'basics';
+
+const FANS: Record<string, string> = { backpacker: 'backpackers', couple: 'couples', family: 'families', wellness: 'wellness guests', party: 'party groups', vip: 'VIPs', business: 'business guests' };
+
+function topicOf(item: TrayItem): DecorTopic {
+  return (item in BUILDINGS && BUILDINGS[item as BuildingKind].decor?.theme) || 'basics';
+}
+
+/** Who loves a topic, and what it doesn't go with. */
+export function topicNote(t: DecorTopic): string {
+  if (t === 'basics') return 'Goes with every topic';
+  const fans = Object.keys(LIKES).filter((g) => LIKES[g].includes(t)).map((g) => FANS[g]);
+  const no = CLASHES[t].map((c) => THEME_NAMES[c]);
+  return `${fans.length ? `Loved by ${fans.join(' and ')}` : 'Three together look better'}${no.length ? ` · Not next to ${no.join(' or ')}` : ''}`;
+}
+
 const fmt = (n: number) => Math.floor(n).toLocaleString('en-US');
 
 /**
@@ -282,6 +324,7 @@ export class Hud {
   private researchKey = '';
   private toastTimer = 0;
   private category: Category = 'rooms';
+  private topic: DecorTopic = 'basics';
   private speed: Speed = 1;
   private lastSpeed: Speed = 1;
   private infoFor: TrayItem | null = null;
@@ -333,6 +376,10 @@ export class Hud {
         <div class="pane" data-pane="build">
           <div class="cats" role="tablist" data-cats>
             ${CATEGORIES.map((c) => `<button role="tab" data-cat="${c.id}">${UI[c.id]}<span>${c.label}</span></button>`).join('')}
+          </div>
+          <div class="topicbar" data-topics hidden>
+            <div class="topicchips" role="group" aria-label="Decoration topic">${(['basics', ...DECOR_THEMES] as DecorTopic[]).map((t) => `<button data-topic="${t}">${t === 'basics' ? 'Basics' : THEME_NAMES[t]}</button>`).join('')}</div>
+            <p data-topicnote></p>
           </div>
           <div class="cards" data-cards></div>
         </div>
@@ -420,12 +467,21 @@ export class Hud {
       if (open) h.onPlanOpen(Number(open.dataset.open));
     });
     this.researchPane.addEventListener('click', (e) => {
-      const c = (e.target as HTMLElement).closest<HTMLElement>('[data-node]');
+      const t = e.target as HTMLElement;
+      const tab = t.closest<HTMLElement>('[data-branch]');
+      if (tab) return this.showTree(tab.dataset.branch as Branch);
+      const c = t.closest<HTMLElement>('[data-node]');
       if (c) h.onResearch(c.dataset.node!);
     });
     q('[data-cats]').addEventListener('click', (e) => {
       const c = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
       if (c) this.setCategory(c.dataset.cat as Category);
+    });
+    q('[data-topics]').addEventListener('click', (e) => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>('[data-topic]');
+      if (!c) return;
+      this.topic = c.dataset.topic as DecorTopic;
+      this.setCategory('decor');
     });
     q('[data-menu]').addEventListener('click', () => this.toggleMenu());
     q('[data-sky]').addEventListener('click', () => {
@@ -634,13 +690,24 @@ export class Hud {
         b.classList.toggle('on', b.dataset.cat === cat);
         b.setAttribute('aria-selected', String(b.dataset.cat === cat));
       }
-    for (const [, c] of this.cards) c.hidden = c.dataset.cat !== cat;
+    const topics = this.root.querySelector<HTMLElement>('[data-topics]')!;
+    topics.hidden = cat !== 'decor';
+    if (cat === 'decor') {
+      for (const b of topics.querySelectorAll<HTMLElement>('[data-topic]')) {
+        b.classList.toggle('on', b.dataset.topic === this.topic);
+        b.setAttribute('aria-pressed', String(b.dataset.topic === this.topic));
+      }
+      topics.querySelector('[data-topicnote]')!.textContent = topicNote(this.topic);
+    }
+    for (const [item, c] of this.cards) c.hidden = c.dataset.cat !== cat || (cat === 'decor' && topicOf(item) !== this.topic);
     this.hideInfo();
   }
 
   /** Show the category that holds a card (e.g. after a keyboard shortcut picks it). */
   revealCard(item: TrayItem): void {
-    if (categoryOf(item) !== this.category) this.setCategory(categoryOf(item));
+    const cat = categoryOf(item);
+    if (cat === 'decor') this.topic = topicOf(item);
+    if (cat !== this.category || cat === 'decor') this.setCategory(cat);
   }
 
   private showInfo(item: TrayItem): void {
@@ -808,8 +875,9 @@ export class Hud {
     return this.cards.get(item)?.dataset.lock || null;
   }
 
-  /** Research topics as cards, grouped by tier. Cheap to call often. */
+  /** The research trees, one at a time. Cheap to call often. */
   setResearch(points: number, nodes: Array<{ node: ResearchNode; status: NodeStatus }>): void {
+    this.researchRows = nodes;
     const key = points + '|' + nodes.map((n) => n.node.id + n.status.state + ('reason' in n.status ? n.status.reason : '')).join(',');
     const available = nodes.filter((n) => n.status.state === 'available').length;
     const before = Number(this.rbadgeEl.textContent || 0);
@@ -819,34 +887,19 @@ export class Hud {
     if (key === this.researchKey) return;
     this.researchKey = key;
     this.root.querySelector('[data-points]')!.textContent = String(points);
-    // A tree read left to right: one column per tier, joined by the gate that opens the next.
-    const tiers = [...new Set(nodes.map((n) => n.node.tier))].sort((a, b) => a - b);
-    const html = tiers
-      .map((tier, i) => {
-        const inTier = nodes.filter((n) => n.node.tier === tier).sort((a, b) => a.node.branch.localeCompare(b.node.branch));
-        const done = inTier.filter((n) => n.status.state === 'done').length;
-        const open = tier === 1 || nodes.filter((n) => n.node.tier === tier - 1 && n.status.state === 'done').length >= GATE_COUNT;
-        const topics = inTier
-          .map(({ node, status }) => {
-            const foot =
-              status.state === 'done'
-                ? `<span class="state done">${UI.check}Done</span>`
-                : status.state === 'available'
-                  ? `<span class="state go">${node.cost} XP</span>`
-                  : `<span class="state">${open ? status.reason.replace(/^Needs /, '').replace(' points', ' XP') : `${UI.lock}${node.cost} XP`}</span>`;
-            return `<button class="card topic ${status.state} b-${node.branch}" data-node="${node.id}" title="${BRANCHES[node.branch]}: ${node.blurb}">
-              <span class="name">${node.name}</span>${foot}<small>${node.blurb}</small>
-            </button>`;
-          })
-          .join('');
-        const gate =
-          i < tiers.length - 1
-            ? `<div class="gate ${done >= GATE_COUNT ? 'open' : ''}" title="${GATE_COUNT} tier ${tier} topics open tier ${tier + 1}"><span>${Math.min(done, GATE_COUNT)}/${GATE_COUNT}</span><i></i></div>`
-            : '';
-        return `<div class="tier-col ${open ? '' : 'closed'}"><h5>Tier ${tier}</h5><div class="tier-topics">${topics}</div></div>${gate}`;
-      })
-      .join('');
-    this.root.querySelector('[data-research-cards]')!.innerHTML = html;
+    this.showTree(this.branch);
+  }
+
+  private researchRows: Array<{ node: ResearchNode; status: NodeStatus }> = [];
+  private branch: Branch = 'rooms';
+
+  private showTree(branch: Branch): void {
+    const box = this.root.querySelector<HTMLElement>('[data-research-cards]')!;
+    const at = branch === this.branch ? box.querySelector('.rt-scroll') : null;
+    const [left, top] = [at?.scrollLeft ?? 0, at?.scrollTop ?? 0];
+    this.branch = branch;
+    box.innerHTML = tabsHtml(this.researchRows, branch) + treeHtml(this.researchRows, branch);
+    box.querySelector('.rt-scroll')!.scrollTo(left, top);
   }
 
   // ---------- business: finances and people (Pass 5) ----------

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DECOR_PACKS } from './decorModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingKind } from '../sim/buildings';
 
@@ -208,6 +209,7 @@ const DECOR: Partial<Record<BuildingKind, () => THREE.Group>> = {
   hammocks,
   bunting,
   welcomeArch,
+  ...DECOR_PACKS,
 };
 
 /** A building's model at ground level (one floor). `level`: the Welcome Center's upgrade. */

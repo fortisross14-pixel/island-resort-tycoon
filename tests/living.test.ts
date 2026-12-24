@@ -175,12 +175,19 @@ describe('island events', () => {
 });
 
 describe('research upgrades', () => {
-  it('ask for topics that exist, on a lower or equal tier', () => {
+  it('grow from topics that exist, and never in a circle', () => {
     for (const n of NODES)
       for (const id of n.needs ?? []) {
         const need = NODES.find((x) => x.id === id);
         expect(need, `${n.id} needs ${id}`).toBeDefined();
-        expect(need!.tier).toBeLessThanOrEqual(n.tier);
+        const above = new Set<string>();
+        const climb = (at: string) => {
+          if (above.has(at)) return;
+          above.add(at);
+          for (const up of NODES.find((x) => x.id === at)!.needs ?? []) climb(up);
+        };
+        climb(id);
+        expect(above.has(n.id), n.id).toBe(false);
       }
     for (const m of Object.values(MODULES)) if (m.topic) expect(NODES.some((n) => n.id === m.topic), m.kind).toBe(true);
   });

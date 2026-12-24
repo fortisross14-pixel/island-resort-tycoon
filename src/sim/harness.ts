@@ -96,8 +96,10 @@ export class Bot {
 
   nightly(r: NightReport): void {
     const sim = this.sim;
-    // Research: cheapest available topic first.
-    for (const { node, status } of [...sim.researchNodes].sort((a, b) => a.node.cost - b.node.cost))
+    // Research: cheapest available topic first, but packs and furniture it never builds with last.
+    const idle = (n: { branch: string; blurb: string; unlocks: BuildingKind[] }) =>
+      n.branch === 'decor' || n.blurb.startsWith('Main Building') || n.unlocks.some((k) => BUILDINGS[k].decor) ? 1000 : 0;
+    for (const { node, status } of [...sim.researchNodes].sort((a, b) => a.node.cost + idle(a.node) - b.node.cost - idle(b.node)))
       if (status.state === 'available') sim.researchTopic(node.id);
     if (sim.offer) sim.acceptOffer();
 

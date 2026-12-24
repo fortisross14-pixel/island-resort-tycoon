@@ -35,13 +35,13 @@ describe('tiers 3 and 4 (expansion)', () => {
     }
   });
 
-  it('tier 4 needs two tier-3 topics and a ★4 rating', () => {
+  it('the last topics of a tree need the ones before them and a ★4 rating', () => {
     const { sim } = island();
     sim.progression = true;
     sim.research.points = 5000;
     rate(sim, 5);
-    expect(sim.researchTopic('helipad')).toEqual({ ok: false, reason: 'Needs 2 tier 3 topics (0/2)' });
-    for (const id of ['beachBar', 'giftShop', 'gym', 'kidsClub', 'movieTheater', 'conferenceHall']) expect(sim.researchTopic(id).ok, id).toBe(true);
+    expect(sim.researchTopic('helipad')).toEqual({ ok: false, reason: 'Research Conference Hall first' });
+    for (const id of ['frontDesk', 'conferenceHall', 'watersports', 'diveShop']) expect(sim.researchTopic(id).ok, id).toBe(true);
     expect(sim.researchTopic('helipad').ok).toBe(true);
     rate(sim, 3.5);
     expect(sim.researchTopic('marina')).toEqual({ ok: false, reason: 'Needs a ★4 rating' });

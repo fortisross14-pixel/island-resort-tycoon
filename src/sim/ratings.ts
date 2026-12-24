@@ -1,4 +1,4 @@
-import { BUILDINGS, RATING_CATEGORIES, type DecorTheme, type RatingCategory } from './buildings';
+import { BUILDINGS, CLASHES, DECOR_THEMES, RATING_CATEGORIES, type DecorTheme, type RatingCategory } from './buildings';
 import { conditionOf, type World } from './world';
 
 /**
@@ -64,16 +64,36 @@ const SEA_VIEW = 10;
 const LUSH = 4;
 const THEME_BONUS = 1.25;
 const THEME_CLASH = 0.85;
+/** Items of one topic within three tiles that make a themed area. */
+export const THEME_AT = 3;
+/** Extra appeal for a guest who loves the topic they're looking at. */
+export const TASTE = 12;
+
+/** The decoration topics each kind of guest loves (Pass 10). */
+export const LIKES: Record<string, DecorTheme[]> = {
+  backpacker: ['hawaiian', 'beach'],
+  couple: ['garden', 'caribbean'],
+  family: ['pirate', 'beach'],
+  wellness: ['zen', 'garden'],
+  party: ['caribbean', 'hawaiian'],
+  vip: ['classic', 'zen'],
+  business: ['classic'],
+};
 /** More decor than this in a 3×3 square starts to look cluttered. */
 const CLUTTER_AT = 4;
 
 /**
  * Decoration appeal per tile (0–100), cached until the map changes. Decor adds appeal that
- * fades with distance and with wear; three of one theme together look better, two themes
- * side by side clash; too much in one spot is clutter; run-down buildings nearby look shabby.
+ * fades with distance and with wear; three of one topic together make a themed area, two that
+ * don't go together clash; too much in one spot is clutter; run-down buildings nearby look shabby.
  */
 export class AppealMap {
   private field: Float32Array | null = null;
+  /** The topic of the themed area each tile is in (index in DECOR_THEMES + 1), 0 for none. */
+  private topic: Uint8Array = new Uint8Array(0);
+  /** Research (Pass 10): stylists make topics count for more, a nature reserve the views. */
+  private styled = false;
+  private wild = false;
 
   constructor(private world: World) {
     world.onChange(() => (this.field = null));
@@ -82,6 +102,32 @@ export class AppealMap {
   /** Call after condition changes (monthly wear), which don't fire a map change. */
   invalidate(): void {
     this.field = null;
+  }
+
+  setUpgrades(styled: boolean, wild: boolean): void {
+    if (styled === this.styled && wild === this.wild) return;
+    this.styled = styled;
+    this.wild = wild;
+    this.field = null;
+  }
+
+  /** The topic of the themed area at a tile, if it is in one. */
+  themeAt(x: number, y: number): DecorTheme | null {
+    this.at(x, y);
+    return this.world.inBounds(x, y) ? (DECOR_THEMES[this.topic[y * this.world.size + x] - 1] ?? null) : null;
+  }
+
+  /** What a kind of guest thinks of the view: a topic they love is worth more to them. */
+  viewFor(type: string, x: number, y: number): number {
+    const theme = this.themeAt(x, y);
+    return Math.min(100, this.at(x, y) + (theme && LIKES[type]?.includes(theme) ? TASTE : 0));
+  }
+
+  /** The different topics with a themed area on the island. */
+  topics(): DecorTheme[] {
+    this.at(0, 0);
+    const seen = new Set(this.topic);
+    return DECOR_THEMES.filter((_, i) => seen.has(i + 1));
   }
 
   at(x: number, y: number): number {
@@ -95,7 +141,11 @@ export class AppealMap {
     const w = this.world;
     const n = w.size;
     const decor = new Float32Array(n * n);
-    const themes: Record<DecorTheme, Float32Array> = { hawaiian: new Float32Array(n * n), caribbean: new Float32Array(n * n) };
+    const themes = DECOR_THEMES.map(() => new Uint8Array(n * n));
+    const topic = (this.topic = new Uint8Array(n * n));
+    const clash = DECOR_THEMES.map((t) => CLASHES[t].map((c) => DECOR_THEMES.indexOf(c)));
+    const bonus = this.styled ? THEME_BONUS + 0.2 : THEME_BONUS;
+    const wild = this.wild ? 2 : 1;
     const count = new Uint8Array(n * n);
     const shabby = new Float32Array(n * n);
     for (const b of w.buildings) {
@@ -112,7 +162,7 @@ export class AppealMap {
             if (d > radius + 0.5) continue;
             const i = y * n + x;
             decor[i] += appeal * (cond / 100) * (1 - d / (radius + 1));
-            if (theme && d <= 3) themes[theme][i]++;
+            if (theme && d <= 3) themes[DECOR_THEMES.indexOf(theme)][i]++;
             if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) count[i]++;
           }
       } else if (cond < 50) {
@@ -132,13 +182,22 @@ export class AppealMap {
       for (let x = 0; x < n; x++) {
         const i = y * n + x;
         let v = NATURE;
-        if (this.nearWater(x, y)) v += SEA_VIEW;
-        if (this.nearJungle(x, y)) v += LUSH;
+        if (this.nearWater(x, y)) v += SEA_VIEW * wild;
+        if (this.nearJungle(x, y)) v += LUSH * wild;
         let d = decor[i];
-        const h = themes.hawaiian[i];
-        const c = themes.caribbean[i];
-        if ((h >= 3 && c === 0) || (c >= 3 && h === 0)) d *= THEME_BONUS;
-        else if (h >= 2 && c >= 2) d *= THEME_CLASH;
+        if (d > 0) {
+          let best = -1;
+          let clashing = false;
+          for (let t = 0; t < themes.length; t++) {
+            const c = themes[t][i];
+            if (c >= 2 && clash[t].some((o) => themes[o][i] >= 2)) clashing = true;
+            if (c >= THEME_AT && !clash[t].some((o) => themes[o][i]) && (best < 0 || c > themes[best][i])) best = t;
+          }
+          if (best >= 0) {
+            d *= bonus;
+            topic[i] = best + 1;
+          } else if (clashing) d *= THEME_CLASH;
+        }
         v += d;
         if (count[i] > CLUTTER_AT) v -= (count[i] - CLUTTER_AT) * 5;
         v -= shabby[i];

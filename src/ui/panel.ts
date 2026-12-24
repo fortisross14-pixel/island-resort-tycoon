@@ -6,6 +6,8 @@ import { WELCOME_LEVELS, conditionOf, floorsOf, type Building } from '../sim/wor
 import { monthYear } from '../sim/calendar';
 import { MAX_MODULES, MODULES, hasModule, modulesFor, type ModuleKind } from '../sim/modules';
 import { NODES } from '../sim/research';
+import { LIKES } from '../sim/ratings';
+import { topicNote } from './hud';
 import { starText } from '../sim/spots';
 
 type Subject = { kind: 'guest'; id: number } | { kind: 'building'; id: number } | null;
@@ -146,6 +148,7 @@ export class InfoPanel {
       <dl>
         <dt>Wallet</dt><dd>${coin}${g.wallet} left today</dd>
         <dt>Spent</dt><dd>${coin}${g.spentToday} today</dd>
+        <dt>Loves</dt><dd>${(LIKES[g.type] ?? []).map((t) => THEME_NAMES[t]).join(' and ')} decor</dd>
         <dt>Room</dt><dd>${roomLine}</dd>
         <dt>Stay</dt><dd>${stay}</dd>
       </dl>`;
@@ -221,14 +224,16 @@ export class InfoPanel {
   private decorHtml(b: Building): string {
     const d = BUILDINGS[b.kind].decor!;
     const here = Math.round(this.sim.appeal.at(b.x, b.y));
+    const area = this.sim.appeal.themeAt(b.x, b.y);
     return `<p class="estimate">${BUILDINGS[b.kind].blurb}</p>
       <dl>
         <dt>Appeal</dt><dd>+${d.appeal} · reaches ${d.radius} tiles</dd>
-        <dt>Theme</dt><dd>${d.theme ? THEME_NAMES[d.theme] : 'Any'}</dd>
+        <dt>Topic</dt><dd>${d.theme ? THEME_NAMES[d.theme] : 'Goes with all'}</dd>
+        <dt>Themed area</dt><dd>${area ? `✓ ${THEME_NAMES[area]}` : 'Not yet: 3 of one topic close together'}</dd>
         <dt>View here</dt><dd>${here} / 100</dd>
         <dt>Placed</dt><dd>${monthYear(b.builtDay)}</dd>
       </dl>
-      <p class="estimate">Three of one theme together look better; mixing themes clashes; too many in one spot is clutter.</p>`;
+      <p class="estimate">${topicNote(d.theme ?? 'basics')}</p>`;
   }
 
   /** Activity hubs (Pass 4 step 3): route, quality, price and the three slots. */

@@ -1,6 +1,7 @@
 import { ISLANDS, islandDef, islandMap, type IslandDef } from '../sim/islands';
 import { FIRST_XP, REPEAT_XP, type Profile } from '../sim/profile';
-import { BRANCHES, GATE_COUNT, NODES } from '../sim/research';
+import { NODES, type Branch } from '../sim/research';
+import { tabsHtml, treeHtml } from './researchTree';
 import { ARCHIPELAGOS, pointsToOpen } from '../sim/archipelago';
 import { BUILDINGS } from '../sim/buildings';
 import { MEDALS, MEDAL_NAMES, SCENARIOS } from '../sim/scenario';
@@ -168,10 +169,18 @@ export class HomeScreen {
         this.hide();
         return this.h.onContinue();
       }
-      const buy = t.closest<HTMLElement>('[data-buy]');
-      if (buy) {
-        this.h.onBuy(buy.dataset.buy!);
+      const tab = t.closest<HTMLElement>('[data-branch]');
+      if (tab) {
+        this.branch = tab.dataset.branch as Branch;
         return this.render();
+      }
+      const buy = t.closest<HTMLElement>('[data-node]');
+      if (buy) {
+        const at = this.el.querySelector('.rt-scroll')?.scrollLeft ?? 0;
+        this.h.onBuy(buy.dataset.node!);
+        this.render();
+        this.el.querySelector('.rt-scroll')?.scrollTo(at, 0);
+        return;
       }
     };
     this.el.addEventListener('click', onClick);
@@ -323,27 +332,10 @@ export class HomeScreen {
     </section></div>`;
   }
 
+  private branch: Branch = 'rooms';
+
   private researchHtml(): string {
     const nodes = this.profile.nodes;
-    const tiers = [...new Set(nodes.map((n) => n.node.tier))].sort((a, b) => a - b);
-    const cols = tiers
-      .map((tier) => {
-        const inTier = nodes.filter((n) => n.node.tier === tier).sort((a, b) => a.node.branch.localeCompare(b.node.branch));
-        const done = inTier.filter((n) => n.status.state === 'done').length;
-        const cards = inTier
-          .map(({ node, status }) => {
-            const foot =
-              status.state === 'done'
-                ? '<span class="state done">✓ Done</span>'
-                : status.state === 'available'
-                  ? `<button class="state go" data-buy="${node.id}">${node.cost} XP</button>`
-                  : `<span class="state">${status.reason.replace(' points', ' XP')}</span>`;
-            return `<div class="topic ${status.state} b-${node.branch}" title="${BRANCHES[node.branch]}"><b>${node.name}</b><small>${node.blurb}</small>${foot}</div>`;
-          })
-          .join('');
-        return `<section class="tier"><h3>Tier ${tier} <small>${done}/${inTier.length}${tier < tiers[tiers.length - 1] ? ` · ${GATE_COUNT} open tier ${tier + 1}` : ''}</small></h3><div class="topics">${cards}</div></section>`;
-      })
-      .join('');
-    return `<p class="muted research-note">Research applies to every resort. Earn XP with medals: the first bronze, silver and gold on each mission pay the most.</p><div class="research-tree">${cols}</div>`;
+    return `<p class="muted research-note">Counts for every resort. Medals earn the most XP.</p>${tabsHtml(nodes, this.branch)}${treeHtml(nodes, this.branch)}`;
   }
 }
