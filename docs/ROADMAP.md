@@ -459,7 +459,8 @@ totally editable (walls first, then rooms inside).
 
 - [x] **Main Building.** Full-screen editor: draw walls, doors and stairs, give each closed area a
       use, furnish it by hand or in one tap, push sides out, up to five floors of 18×14 tiles.
-      Whatever the walls close off is a room. Bedrooms go from Budget to Suite by what's in them.
+      Whatever the walls close off is a room. Bedrooms go from Simple to Suite by what's in them, and
+      suit different guests. Stairs and the front door step aside for rooms drawn over them.
 - [x] **Decoration topics.** Seven topics, 24 new items, themed areas, and guests who love some
       topics more than others.
 - [x] **Research trees.** Rooms, food, decoration, nature, fun and resort: 54 topics that grow out

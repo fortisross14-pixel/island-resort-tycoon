@@ -100,6 +100,10 @@ export class InteriorEditor {
   private floor = 0;
   private tab: Tab = 'rooms';
   private tool: Tool = { t: 'look' };
+  /** How fancy "Furnish for me" makes bedrooms: 1 Simple … 4 Suite. */
+  private level = 2;
+  /** The tool was picked by the editor, not the player. */
+  private preset = false;
   /** Turned by hand (R); null faces the nearest wall. */
   private rot: 0 | 1 | 2 | 3 | null = null;
   private pickedCell: number | null = null;
@@ -175,6 +179,7 @@ export class InteriorEditor {
     this.pickedCell = null;
     this.tab = 'rooms';
     this.tool = empty ? { t: 'room', use: 'reception' } : { t: 'look' };
+    this.preset = empty;
     this.lastFocus = document.activeElement;
     this.el.hidden = false;
     if (!this.scene) {
@@ -243,6 +248,10 @@ export class InteriorEditor {
       return this.render();
     }
     if (d.lock) return this.say(`Research ${d.lock} first: Business, then Research`, true);
+    if (d.level) {
+      this.level = Number(d.level);
+      return this.render();
+    }
     if (d.use) return this.setTool({ t: 'room', use: d.use as Use });
     if (d.item) return this.setTool({ t: 'item', kind: d.item as ItemKind });
     if (d.tool) return this.setTool({ t: d.tool } as Tool);
@@ -256,7 +265,7 @@ export class InteriorEditor {
     const room = this.picked();
     if ('unpick' in d) return this.pick(null);
     if (!room) return;
-    if ('furnish' in d) return this.commit(furnish(v.interior, v.w, v.h, room.floor, room.cells[0], (x) => v.has(x)), undefined, 'Nothing more to add here');
+    if ('furnish' in d) return this.commit(furnish(v.interior, v.w, v.h, room.floor, room.cells[0], (x) => v.has(x), room.works ? Math.min(4, Math.max(this.level, room.cls + 1)) : this.level), undefined, 'Nothing more fits here, or it needs research');
     if ('moreitems' in d) {
       this.tab = 'items';
       return this.render();
@@ -266,7 +275,9 @@ export class InteriorEditor {
 
   private setTool(t: Tool): void {
     const same = JSON.stringify(t) === JSON.stringify(this.tool);
-    this.tool = same ? { t: 'look' } : t;
+    // Tapping your own pick again drops it, but not one the editor made for you.
+    this.tool = same && !this.preset ? { t: 'look' } : t;
+    this.preset = false;
     this.rot = null;
     this.say('');
     this.render();
@@ -479,7 +490,7 @@ export class InteriorEditor {
           next = setUse(v.interior, v.w, v.h, f, c.y * v.w + c.x, use);
         }
         const cell = b.y * v.w + b.x;
-        const full = this.fill ? furnish(next, v.w, v.h, f, cell, (x) => v.has(x)) : next;
+        const full = this.fill ? furnish(next, v.w, v.h, f, cell, (x) => v.has(x), this.level) : next;
         const done = () => (this.pickedCell = cell);
         // Short of coins for the furniture? The walls alone will do for now.
         const r = this.h.onEdit(full);
@@ -506,7 +517,7 @@ export class InteriorEditor {
     for (const r of roomsOf(next, v.w, v.h)) {
       if (r.floor !== this.floor || r.use === 'hall' || r.area < USES[r.use].min) continue;
       const was = roomAt(this.rooms, r.floor, r.cells[0]);
-      if (was?.works && was.area !== r.area) out = furnish(out, v.w, v.h, r.floor, r.cells[0], (x) => v.has(x));
+      if (was?.works && was.area !== r.area) out = furnish(out, v.w, v.h, r.floor, r.cells[0], (x) => v.has(x), this.level);
     }
     return out;
   }
@@ -602,6 +613,9 @@ export class InteriorEditor {
       ].join('');
     if (this.tab === 'rooms')
       return `<label class="int-fill"><input type="checkbox" data-fill ${this.fill ? 'checked' : ''}/> Furnish for me</label>` +
+        (this.fill && t.t === 'room' && t.use === 'bedroom'
+          ? `<div class="int-level" role="group" aria-label="How fancy">${CLASSES.map((c, i) => `<button data-level="${i + 1}" class="${this.level === i + 1 ? 'on' : ''}" aria-pressed="${this.level === i + 1}">${c.name}</button>`).join('')}<small>Suits: ${CLASSES[this.level - 1].suits.toLowerCase().replace('vips', 'VIPs')}</small></div>`
+          : '') +
         USE_LIST.filter((u) => !USES[u].ground || this.floor === 0)
           .sort((a, b) => (a === 'hall' ? 1 : 0) - (b === 'hall' ? 1 : 0))
           .map((u) => this.chip(`data-use="${u}"`, USE_ICON[u], USES[u].name, u === 'hall' ? 'Undo a room' : `${USES[u].min}+ tiles`, t.t === 'room' && t.use === u, USES[u].topic))
@@ -638,11 +652,12 @@ export class InteriorEditor {
     ].filter(Boolean);
     return `${head(bed ? `${c.name} Bedroom` : d.name, `${r.area} tiles${bed ? ` · comfort ${r.comfort}` : r.works && r.units > 1 ? ` · ${r.units}${r.use === 'restroom' ? ' stalls' : ' at a time'}` : ''}`)}
       ${r.works ? `<p class="int-stars">${'★'.repeat(Math.round(r.quality))}<i>${'★'.repeat((bed ? 4 : 5) - Math.round(r.quality))}</i></p>` : `<p class="int-warn">⚠ ${r.why}</p>`}
+      ${bed && r.works ? `<p class="int-sub">Suits: ${c.suits}</p>` : ''}
       ${next && r.works ? `<p class="int-next">${next.name} needs ${todo.join(', ') || 'a little more'}</p>` : ''}
       ${notes.length ? `<p class="int-notes">${notes.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
       ${wing?.prices.length ? `<div class="bprices">${PRICE_STEPS.map((p, i) => `<button data-price="${i}" data-wing="${wing.id}" class="${i === wing.price ? 'on' : ''}">${p.label}<b>${wing.prices[i]}</b></button>`).join('')}</div>` : ''}
       ${wing?.line ? `<p class="int-sub">${wing.line}</p>` : ''}
-      <div class="int-acts"><button data-furnish>Furnish for me</button><button data-moreitems>Add furniture</button><button data-clear>Empty room</button></div>`;
+      <div class="int-acts"><button data-furnish>${next && r.works ? `Upgrade to ${CLASSES[Math.min(3, Math.max(this.level - 1, r.cls))].name}` : 'Furnish for me'}</button><button data-moreitems>Add furniture</button><button data-clear>Empty room</button></div>`;
   }
 
   // ---------- room name tags ----------

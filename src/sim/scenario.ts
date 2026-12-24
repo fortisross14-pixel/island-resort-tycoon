@@ -235,7 +235,7 @@ export const SCENARIOS: ScenarioDef[] = [
     island: 'twinPalms',
     level: 'intermediate',
     blurb: 'One big building you design yourself. Draw its walls, then add a front desk, bedrooms, restaurants and a buffet.',
-    startMoney: 30000,
+    startMoney: 36000,
     days: 42,
     kitTopics: ['ensuite', 'restaurants'],
     gift: 'roomComforts',
@@ -253,7 +253,7 @@ export const SCENARIOS: ScenarioDef[] = [
       gold: [
         { metric: 'mainRooms', target: 20, label: '20 bedrooms in the Main Building' },
         { metric: 'mainVenues', target: 3, label: '2 restaurants and a buffet, or any 3 venues' },
-        { metric: 'lodging', target: 3.8, label: 'Reach Lodging ★3.8' },
+        { metric: 'lodging', target: 3.9, label: 'Reach Lodging ★3.9' },
       ],
     },
   },
@@ -462,7 +462,7 @@ export const SCENARIOS: ScenarioDef[] = [
     island: 'maunaAhi',
     level: 'intermediate',
     blurb: 'The volcano leaves room for just one big hotel. All the bedrooms go in the Main Building: build out, then up.',
-    startMoney: 50000,
+    startMoney: 45000,
     days: 42,
     twist: 'oneRoof',
     kitTopics: ['ensuite', 'roomComforts', 'restaurants'],
@@ -471,6 +471,7 @@ export const SCENARIOS: ScenarioDef[] = [
       bronze: [
         { metric: 'mainRooms', target: 11, label: '11 bedrooms in the Main Building' },
         { metric: 'mainVenues', target: 2, label: '2 venues inside it' },
+        { metric: 'served', target: 60, label: 'Host 60 guests' },
       ],
       silver: [
         { metric: 'mainRooms', target: 14, label: '14 bedrooms in the Main Building' },
@@ -478,9 +479,9 @@ export const SCENARIOS: ScenarioDef[] = [
         { metric: 'lodging', target: 3.2, label: 'Reach Lodging ★3.2' },
       ],
       gold: [
-        { metric: 'mainRooms', target: 22, label: '22 bedrooms in the Main Building' },
+        { metric: 'mainRooms', target: 24, label: '24 bedrooms in the Main Building' },
         { metric: 'superior', target: 8, label: '8 of them Superior or Suites' },
-        { metric: 'lodging', target: 3.7, label: 'Reach Lodging ★3.7' },
+        { metric: 'lodging', target: 3.9, label: 'Reach Lodging ★3.9' },
       ],
     },
   },

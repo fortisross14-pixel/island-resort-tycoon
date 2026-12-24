@@ -112,10 +112,10 @@ const BY_CH: Record<string, Use> = Object.fromEntries(USE_LIST.map((u) => [USES[
 
 /** Bedroom classes, 1 to 4: the wing each runs as, and what it takes. */
 export const CLASSES = [
-  { kind: 'hotelRooms' as BuildingKind, name: 'Simple', area: 3, comfort: 0 },
-  { kind: 'hotelComfort' as BuildingKind, name: 'Comfort', area: 4, comfort: 3 },
-  { kind: 'hotelSuperior' as BuildingKind, name: 'Superior', area: 6, comfort: 7 },
-  { kind: 'hotelSuite' as BuildingKind, name: 'Suite', area: 9, comfort: 10 },
+  { kind: 'hotelRooms' as BuildingKind, name: 'Simple', area: 3, comfort: 0, suits: 'Backpackers' },
+  { kind: 'hotelComfort' as BuildingKind, name: 'Comfort', area: 4, comfort: 3, suits: 'Couples, families, party groups' },
+  { kind: 'hotelSuperior' as BuildingKind, name: 'Superior', area: 6, comfort: 7, suits: 'Wellness and business guests' },
+  { kind: 'hotelSuite' as BuildingKind, name: 'Suite', area: 9, comfort: 10, suits: 'VIPs' },
 ];
 export const HOTEL_KINDS: BuildingKind[] = CLASSES.map((c) => c.kind);
 const COMFORT: Partial<Record<ItemKind, number>> = { bath: 2, jacuzzi: 2, wardrobe: 1, desk: 1, sofa: 1, tv: 1, minibar: 1, plant: 1 };
@@ -328,13 +328,13 @@ export function roomsOf(int: Interior, w: number, h: number): Room[] {
         windows += (x === 0 ? 1 : 0) + (x === w - 1 ? 1 : 0) + (y === 0 ? 1 : 0) + (y === h - 1 ? 1 : 0);
       }
       const reached = r.reached.has(id) && (floor === 0 || stairsOk);
-      out.push(judge({ floor, cells, use: uses[id], area: cells.length, items, windows, reached, passage: r.passage.has(id), noisy: noisyBy.has(id) }, inside.has(stairs) || (floor === 0 && inside.has(door))));
+      out.push(judge({ floor, cells, use: uses[id], area: cells.length, items, windows, reached, passage: r.passage.has(id), noisy: noisyBy.has(id) }, inside.has(stairs) || (floor === 0 && inside.has(door)), floor > 0 && !stairsOk));
     });
   });
   return out;
 }
 
-function judge(r: Pick<Room, 'floor' | 'cells' | 'use' | 'area' | 'items' | 'windows' | 'reached' | 'passage' | 'noisy'>, entry: boolean): Room {
+function judge(r: Pick<Room, 'floor' | 'cells' | 'use' | 'area' | 'items' | 'windows' | 'reached' | 'passage' | 'noisy'>, entry: boolean, cutOff: boolean): Room {
   const d = USES[r.use];
   const n = (k: ItemKind) => r.items.filter((i) => i.kind === k).length;
   const missing = d.needs.find((k) => !n(k));
@@ -342,8 +342,9 @@ function judge(r: Pick<Room, 'floor' | 'cells' | 'use' | 'area' | 'items' | 'win
     r.use === 'hall' ? null
     : r.area < d.min ? `Needs ${d.min} tiles`
     : d.ground && r.floor > 0 ? 'Ground floor only'
-    : !d.open && entry ? 'Wall off the way in and the stairs'
+    : !d.open && entry ? 'Move the stairs or the front door out of it'
     : missing ? `Needs a ${ITEMS[missing].name}`
+    : cutOff ? 'Guests can’t reach the stairs downstairs'
     : !r.reached ? 'Guests can’t reach it: add a door'
     : null;
   const room: Room = { ...r, why, works: r.use !== 'hall' && !why, comfort: 0, cls: 0, units: 0, quality: 0, kind: d.kind ?? null };
@@ -513,11 +514,45 @@ function addDoors(int: Interior, w: number, h: number, f: number, force = false)
   return int;
 }
 
+/**
+ * A private room drawn over the stairs or the front door: move them to the nearest free tile of
+ * hallway, so the way up and the way in never end up in someone's bedroom.
+ */
+function makeWay(int: Interior, w: number, h: number, f: number, inside: (x: number, y: number) => boolean): void {
+  const hall = (k: number, x: number, y: number) =>
+    int.floors[k].use[y * w + x] === USES.hall.ch && !int.floors[k].items.some((it) => it.x === x && it.y === y) && !(k === f && inside(x, y));
+  const near = (x0: number, y0: number, ok: (x: number, y: number) => boolean, rows: number[]) => {
+    let best: { x: number; y: number; d: number } | null = null;
+    for (const y of rows)
+      for (let x = 0; x < w; x++) {
+        const d = Math.abs(x - x0) + Math.abs(y - y0);
+        if ((!best || d < best.d) && ok(x, y)) best = { x, y, d };
+      }
+    return best as { x: number; y: number } | null;
+  };
+  const door = doorColumn(int, w);
+  const st = stairsCell(int);
+  if (f === 0 && inside(door, h - 1)) {
+    const to = near(door, h - 1, (x, y) => hall(0, x, y) && y * w + x !== st, [h - 1]);
+    if (to) int.door = to.x;
+  }
+  if (inside(st % w, Math.floor(st / w))) {
+    const way = (h - 1) * w + doorColumn(int, w);
+    const to = near(st % w, Math.floor(st / w), (x, y) => y * w + x !== way && int.floors.every((_, k) => hall(k, x, y)), [...Array(h).keys()]);
+    if (to) int.stairs = to.y * w + to.x;
+  }
+}
+
 /** Wall off a rectangle of cells and give it a use, clearing what was inside. */
 export function drawRoom(int: Interior, w: number, h: number, f: number, x0: number, y0: number, x1: number, y1: number, use: Use): Interior {
   const [ax, bx] = [Math.min(x0, x1), Math.max(x0, x1)];
   const [ay, by] = [Math.min(y0, y1), Math.max(y0, y1)];
   const out = cloneInterior(int);
+  if (use !== 'hall' && !USES[use].open) {
+    const was = stairsCell(out);
+    makeWay(out, w, h, f, (x, y) => x >= ax && x <= bx && y >= ay && y <= by);
+    if (stairsCell(out) !== was) out.floors.forEach((_, k) => k !== f && addDoors(out, w, h, k));
+  }
   const fl = out.floors[f];
   const walls = new Set(fl.walls);
   for (let y = ay; y <= by; y++) for (let x = ax + 1; x <= bx; x++) walls.delete(edgeV(w, x, y));
@@ -528,7 +563,52 @@ export function drawRoom(int: Interior, w: number, h: number, f: number, x0: num
   const cells = [...fl.use];
   for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) cells[y * w + x] = USES[use].ch;
   fl.use = cells.join('');
-  return addDoors(settle(out, w, h, f), w, h, f);
+  const done = addDoors(settle(out, w, h, f), w, h, f);
+  return use === 'hall' || USES[use].open ? done : ownDoors(done, w, h, f, (x, y) => x >= ax && x <= bx && y >= ay && y <= by);
+}
+
+/**
+ * A room drawn against another's door would turn it into a way through both. Give the older
+ * room a door onto the hallway instead, shifting a piece of furniture if one stands there.
+ */
+function ownDoors(int: Interior, w: number, h: number, f: number, inside: (x: number, y: number) => boolean): Interior {
+  const fl = int.floors[f];
+  const a = areas(fl, w, h);
+  const use = (i: number) => fl.use[i];
+  const isIn = (i: number) => inside(i % w, Math.floor(i / w));
+  const itemOn = (i: number) => fl.items.find((it) => it.y * w + it.x === i);
+  for (const e of [...fl.doors]) {
+    const i = edgeInfo(w, h, e);
+    if (i.a === null || i.b === null || isIn(i.a) === isIn(i.b)) continue;
+    const old = isIn(i.a) ? i.b : i.a;
+    if (use(old) === USES.hall.ch) continue;
+    const room = a.of[old];
+    // Another way in already? Then this door only has to go.
+    const outside = (x: number) => {
+      const k = edgeInfo(w, h, x);
+      if (k.a === null || k.b === null || (a.of[k.a] === room) === (a.of[k.b] === room)) return null;
+      const [own, hall] = a.of[k.a] === room ? [k.a, k.b] : [k.b, k.a];
+      return use(hall) === USES.hall.ch && !itemOn(hall) ? own : null;
+    };
+    if (fl.doors.some((x) => outside(x) !== null)) {
+      fl.doors = fl.doors.filter((x) => x !== e);
+      continue;
+    }
+    const ways = fl.walls.map((x) => ({ x, own: outside(x) })).filter((k): k is { x: number; own: number } => k.own !== null);
+    const way = ways.find((k) => !itemOn(k.own)) ?? ways[0];
+    if (!way) continue;
+    const block = itemOn(way.own);
+    if (block) {
+      const doorway = new Set(fl.doors.filter((x) => x !== e).flatMap((x) => [edgeInfo(w, h, x).a, edgeInfo(w, h, x).b]));
+      const free = a.cells[room].find((c) => !itemOn(c) && !doorway.has(c) && !reservedCell(int, w, h, f, c));
+      if (free === undefined) continue;
+      block.x = free % w;
+      block.y = Math.floor(free / w);
+      block.rot = facing(int, w, h, f, block.x, block.y);
+    }
+    fl.doors = [...fl.doors.filter((x) => x !== e), way.x];
+  }
+  return int;
 }
 
 /** Give the closed-off area around a cell a use. */
@@ -582,8 +662,11 @@ export function facing(int: Interior, w: number, h: number, f: number, x: number
   return (k < 0 ? 0 : k) as 0 | 1 | 2 | 3;
 }
 
-/** Fill a room with sensible furniture, up to what research allows; what's there stays. */
-export function furnish(int: Interior, w: number, h: number, f: number, cell: number, has: (topic: string) => boolean): Interior {
+/**
+ * Fill a room with sensible furniture, up to what research allows; what's there stays. Bedrooms
+ * stop at the class asked for (1 Simple … 4 Suite): most guests can't afford a Suite.
+ */
+export function furnish(int: Interior, w: number, h: number, f: number, cell: number, has: (topic: string) => boolean, upTo = 4): Interior {
   const out = cloneInterior(int);
   const fl = out.floors[f];
   const a = areas(fl, w, h);
@@ -609,7 +692,12 @@ export function furnish(int: Interior, w: number, h: number, f: number, cell: nu
     return true;
   };
   for (const k of d.needs) if (!count(k)) put(k, k !== 'table');
-  if (use === 'bedroom') for (const k of ['bath', 'wardrobe', 'desk', 'sofa', 'tv', 'minibar', 'jacuzzi', 'plant'] as ItemKind[]) !count(k) && put(k);
+  if (use === 'bedroom') {
+    const enough = () => upTo < 4 && (roomAt(roomsOf(out, w, h), f, cell)?.comfort ?? 0) >= CLASSES[upTo - 1].comfort;
+    // A Simple room has no bathroom: a bed, a wardrobe and a plant.
+    const list: ItemKind[] = upTo === 1 ? ['wardrobe', 'plant'] : ['bath', 'wardrobe', 'desk', 'sofa', 'tv', 'minibar', 'jacuzzi', 'plant'];
+    for (const k of list) if (!count(k) && (upTo === 1 || !enough())) put(k);
+  }
   else {
     for (const k of d.extras) if (k !== 'piano' && k !== 'table' && !count(k)) put(k);
     if (cells.length >= 8 && !count('plant')) put('plant');

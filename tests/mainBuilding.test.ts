@@ -7,6 +7,8 @@ import {
   SHELL_TILE,
   WALL_COST,
   addFloor,
+  doorColumn,
+  stairsCell,
   addItem,
   drawRoom,
   editCost,
@@ -154,6 +156,35 @@ describe('the Main Building plan (Pass 10)', () => {
     add('dessert', 6, 1);
     expect(q().quality).toBeGreaterThan(one + 1.5);
     expect(q().units).toBe(4);
+  });
+
+  it('a room drawn over the stairs or the front door moves them into the hallway', () => {
+    let p = addFloor(emptyInterior(W, H), W, H, false);
+    p = drawRoom(p, W, H, 0, 0, 0, 2, 2, 'bedroom'); // the corner, where the stairs start
+    expect([stairsCell(p) % W, Math.floor(stairsCell(p) / W)]).not.toEqual([0, 0]);
+    p = drawRoom(p, W, H, 1, 0, 0, 2, 2, 'bedroom');
+    const d = doorColumn(p, W);
+    p = drawRoom(p, W, H, 0, d - 1, H - 2, d, H - 1, 'bedroom');
+    expect(doorColumn(p, W)).not.toBe(d);
+    const has = () => true;
+    for (const [f, c] of [[0, 0], [1, 0], [0, (H - 1) * W + d]]) p = furnish(p, W, H, f, c, has);
+    expect(roomsOf(p, W, H).filter((r) => r.use === 'bedroom').map((r) => r.why)).toEqual([null, null, null]);
+  });
+
+  it('furnishes a bedroom up to the class asked for, and can take it further later', () => {
+    const has = () => true;
+    const cls = (p: Interior) => roomsOf(p, W, H).find((r) => r.use === 'bedroom')!.cls;
+    const bare = drawRoom(emptyInterior(W, H), W, H, 0, 3, 0, 5, 3, 'bedroom');
+    expect([1, 2, 3, 4].map((n) => cls(furnish(bare, W, H, 0, 3, has, n)))).toEqual([1, 2, 3, 4]);
+    expect(cls(furnish(furnish(bare, W, H, 0, 3, has, 1), W, H, 0, 3, has, 4))).toBe(4);
+  });
+
+  it('rooms drawn side by side each get their own door to the hallway', () => {
+    let p = emptyInterior(18, 12);
+    for (const x of [0, 3, 6, 9, 12, 15]) p = furnish(drawRoom(p, 18, 12, 0, x, 0, x + 2, 3, 'bedroom'), 18, 12, 0, x, () => true);
+    const beds = roomsOf(p, 18, 12).filter((r) => r.use === 'bedroom');
+    expect(beds.map((r) => [r.why, r.passage])).toEqual(Array(6).fill([null, false]));
+    expect(validInterior(18, 12, p).ok).toBe(true);
   });
 
   it('floors can be copied, the stairs moved and the sides pushed out and in', () => {

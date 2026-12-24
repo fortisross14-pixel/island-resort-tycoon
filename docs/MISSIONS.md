@@ -33,7 +33,7 @@ experience in `src/sim/profile.ts`.
 | Twin Palms (lagoon) | 3 points | Lagoon Days | Intermediate | Trail Hut, Activities ★3.0 | Activities ★3.6, 150 guests | Activities ★4.2, ★3.8, Decoration ★3.4 |
 | Twin Palms | 3 points | Family Cove (needs Kids' Club) | Intermediate | 10 families, a Kids' Club | 40 families, ★3.6, a Pool | 100 families, ★4.2, 35,000 profit over 7 months |
 | Twin Palms | 3 points | Couples' Hideaway (needs Standard Rooms) | Intermediate | 25 couples, Lodging ★3.2 | 70 couples, Lodging ★3.7 | Lodging ★4.2, Decoration ★3.8, ★4.0 |
-| Twin Palms | 3 points | The Grand Hotel (lends Bathrooms, Themed Restaurants) | Intermediate | Front Desk, 5 bedrooms and a venue in the Main Building | 12 bedrooms, 2 venues, ★3.2 | 20 bedrooms, 3 venues, Lodging ★3.8 |
+| Twin Palms | 3 points | The Grand Hotel (lends Bathrooms, Themed Restaurants) | Intermediate | Front Desk, 5 bedrooms and a venue in the Main Building | 12 bedrooms, 2 venues, ★3.2 | 20 bedrooms, 3 venues, Lodging ★3.9 |
 | Far Sands (long beach far from the dock) | 3 points | The Long Beach | Intermediate | 2 Beach Bars (kit), 80 guests | Decoration ★3.4, 30,000 revenue | Decoration ★4.0, 30,000 revenue within 20 months |
 | Far Sands | 3 points | Sun & Sea (needs Excursions) | Intermediate | 1,500 from activities | 5,000 from activities, Activities ★3.6 | 12,000 from activities, Activities ★4.2, ★3.9 |
 | Old Harbour (run-down resort) | 10 points | New Paint | Advanced | Lodging ★3.5 | Lodging ★3.9, ★3.7 | Lodging ★4.3 within 24 months, ★4.1 |
@@ -53,12 +53,12 @@ Opens at 8 points in the Caribbean.
 | Hanalei Bay (horseshoe bay) | with Hawaii | Aloha! | Intermediate | a Hawaiian area, 80 guests | Decoration ★3.5, 200 guests | Decoration ★4.0, 3 themed areas, ★3.9 |
 | Hanalei Bay | with Hawaii | Festival Season (festivals) | Intermediate | 20,000 revenue | 45,000 revenue, Amenities ★3.5 | the same within 23 months, Amenities ★3.8 |
 | Hanalei Bay | with Hawaii | Quiet Retreat (needs Zen Garden) | Intermediate | a Zen area, a Spa (kit) | Lodging ★3.6, Amenities ★3.6 | Lodging ★4.1, Amenities ★4.0, Decoration ★3.8 |
-| Mauna Ahi (volcano, large) | 4 points | Everything Under One Roof (one roof) | Intermediate | 11 bedrooms and 2 venues in the Main Building | 14 bedrooms, 3 venues, Lodging ★3.2 | 22 bedrooms, 8 Superior or Suites, Lodging ★3.7 |
+| Mauna Ahi (volcano, large) | 4 points | Everything Under One Roof (one roof) | Intermediate | 11 bedrooms and 2 venues in the Main Building, 60 guests | 14 bedrooms, 3 venues, Lodging ★3.2 | 24 bedrooms, 8 Superior or Suites, Lodging ★3.9 |
 | Mauna Ahi | 4 points | Storm Watch (storm season) | Advanced | 120 guests, ★3.1 | 45,000 revenue, ★3.6 | ★4.0, Activities ★3.6 |
 | Mauna Ahi | 4 points | Crown of the Pacific (needs Fine Dining) | Advanced | 10 bedrooms, 2 themed areas, ★3.3 | 10 Superior or Suites, 4 areas, ★3.8 | 20 bedrooms, 5 areas, Lodging ★4.1, ★4.2 |
 
 `tests/campaign.test.ts` plays the two Main Building missions with a hotel drawn room by room, and
-checks the twists. Crown of the Pacific and the golds are set by judgement: no bot reaches them.
+checks the twists. Crown of the Pacific and most golds are set by judgement: no bot reaches them.
 
 ## Difficulty, checked by the playtest bot
 

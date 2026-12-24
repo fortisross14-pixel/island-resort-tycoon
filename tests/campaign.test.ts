@@ -11,7 +11,7 @@ import { World } from '../src/sim/world';
 const W = 14;
 const H = 10;
 
-type Step = { f: number; r: [number, number, number, number]; use: Use };
+type Step = { f: number; r: [number, number, number, number]; use: Use; cls?: number };
 
 /** The order a player would build in: desk, bedrooms, buffet, more bedrooms, a restaurant, then up. */
 function plan(): Step[] {
@@ -33,14 +33,16 @@ function plan(): Step[] {
     for (const x of [1, 4, 7, 10]) out.push(bed(f, x, 6, 9));
     if (f === 2) out.push({ f: 0, r: [12, 0, 13, 3], use: 'bar' });
   }
+  // Every third bedroom is a grander one, for the guests who can pay.
+  out.filter((s) => s.use === 'bedroom').forEach((s, i) => i % 3 === 2 && (s.cls = 3));
   return out;
 }
 
 /** Draw and furnish one step of the plan on top of what stands. */
-function draw(int: Interior, { f, r, use }: Step, has: (t: string) => boolean): Interior {
+function draw(int: Interior, { f, r, use, cls = 2 }: Step, has: (t: string) => boolean): Interior {
   let p = int;
   while (p.floors.length <= f) p = addFloor(p, W, H, false);
-  return furnish(drawRoom(p, W, H, f, ...r, use), W, H, f, r[1] * W + r[0], has);
+  return furnish(drawRoom(p, W, H, f, ...r, use), W, H, f, r[1] * W + r[0], has, cls);
 }
 
 /** Stairs at the side of the hallway, out of the way. */
