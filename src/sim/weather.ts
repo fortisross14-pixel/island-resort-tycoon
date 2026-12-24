@@ -31,13 +31,13 @@ function dice(seed: number, month: number, salt: number): number {
 }
 
 /** The weather of a month. The first two are always fine; June to November is the wet season. */
-export function spellOf(seed: number, month: number): Spell {
+export function spellOf(seed: number, month: number, stormy = false): Spell {
   if (month <= 2) return { sky: 'sun', from: 0, to: 0 };
   const m = (month - 1) % MONTHS_PER_YEAR;
   const wet = m >= 5 && m <= 10;
   const peak = m === 8 || m === 9;
   const odds: Array<[Sky, number]> = [
-    ['storm', peak ? 0.24 : wet ? 0.1 : 0],
+    ['storm', stormy ? 0.36 : peak ? 0.24 : wet ? 0.1 : 0],
     ['rain', wet ? 0.26 : 0.14],
     ['heat', wet ? 0.18 : 0.14],
     ['cloud', 0.14],

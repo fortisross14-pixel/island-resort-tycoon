@@ -27,6 +27,7 @@ are deliberately left rough.
 | Pass 5 | Operations: staff, beach, welcome, moving and bulldozing | **First cut done** |
 | Pass 6 | Look: a building kit, bigger islands, ground, sea, textures, Blender models | **Done** |
 | Pass 9 | A gridless, living island: free building, bolt-ons, spots, weather, events, upgrades | **Done** |
+| Pass 10 | A Main Building you design, decoration topics, research trees, Hawaii | **Done** |
 
 ---
 
@@ -450,3 +451,18 @@ better logic and research.
 
 The new rules run only when `sim.living` is on (the game always turns it on), so the older balance
 tests still measure what they did. Weather and events have their own dice.
+
+## Pass 10 — Design your hotel ✅
+
+Asked for: a better campaign, decoration by topic, research as trees, and a Main Building that is
+totally editable (walls first, then rooms inside).
+
+- [x] **Main Building.** Full-screen editor: draw walls, doors and stairs, give each closed area a
+      use, furnish it by hand or in one tap, push sides out, up to five floors of 18×14 tiles.
+      Whatever the walls close off is a room. Bedrooms go from Budget to Suite by what's in them.
+- [x] **Decoration topics.** Seven topics, 24 new items, themed areas, and guests who love some
+      topics more than others.
+- [x] **Research trees.** Rooms, food, decoration, nature, fun and resort: 54 topics that grow out
+      of each other.
+- [x] **Campaign.** Hawaii, with two new islands and six missions; The Grand Hotel on Twin Palms;
+      twists; a free research topic with each mission's first medal; a "next up" pointer.

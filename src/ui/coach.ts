@@ -9,6 +9,8 @@ export interface CoachState {
   /** Footpath tiles laid since the guide started. */
   newPaths: number;
   rooms: number;
+  /** Main Buildings standing (0 or 1). */
+  hotel: number;
   food: number;
   playing: boolean;
   arrived: boolean;
@@ -32,7 +34,17 @@ const STEPS: Step[] = [
   { text: 'Guests now spend and review. At the end of the month you get a report', target: null, done: (s) => s.night },
 ];
 
+/** Missions about the Main Building start with the hotel instead of a Basic Room. */
+const HOTEL_STEPS: Step[] = [
+  STEPS[0],
+  { text: 'Pick Main Building (Rooms) and draw its outline beside the path', target: 'build', done: (s) => s.hotel >= 1 },
+  { text: 'Draw bedrooms inside. Tap the building to go back in', target: null, done: (s) => s.rooms >= 1 },
+  { text: 'Guests get hungry: draw a Buffet too, or build a Snack Bar', target: null, done: (s) => s.food >= 1 },
+  ...STEPS.slice(3),
+];
+
 export class Coach {
+  private steps = STEPS;
   private el: HTMLElement;
   private step = -1;
 
@@ -58,7 +70,8 @@ export class Coach {
     return this.step >= 0;
   }
 
-  start(): void {
+  start(hotel = false): void {
+    this.steps = hotel ? HOTEL_STEPS : STEPS;
     this.step = 0;
     this.render();
   }
@@ -67,11 +80,11 @@ export class Coach {
   update(s: CoachState): void {
     if (this.step < 0) return;
     let moved = false;
-    while (this.step < STEPS.length && STEPS[this.step].done(s)) {
+    while (this.step < this.steps.length && this.steps[this.step].done(s)) {
       this.step++;
       moved = true;
     }
-    if (this.step >= STEPS.length) return this.finish();
+    if (this.step >= this.steps.length) return this.finish();
     if (moved) this.render();
   }
 
@@ -90,9 +103,9 @@ export class Coach {
       this.el.hidden = true;
       return;
     }
-    const st = STEPS[this.step];
+    const st = this.steps[this.step];
     this.el.hidden = false;
-    this.el.innerHTML = `<span class="coach-n">${this.step + 1}/${STEPS.length}</span><span class="coach-t">${st.text}</span><button data-skip>Skip</button>`;
+    this.el.innerHTML = `<span class="coach-n">${this.step + 1}/${this.steps.length}</span><span class="coach-t">${st.text}</span><button data-skip>Skip</button>`;
     this.el.classList.remove('bump');
     void this.el.offsetWidth;
     this.el.classList.add('bump');

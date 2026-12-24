@@ -1,8 +1,9 @@
-import { BUILDINGS, type BuildingKind } from './buildings';
+import { BUILDINGS, type BuildingKind, type DecorTheme } from './buildings';
+import { HOTEL_KINDS } from './mainBuilding';
 import { VENUES } from './needs';
 import { Rng } from './rng';
 import type { NightReport, Sim, SimEvent } from './sim';
-import { manhattanSteps, type World } from './world';
+import { manhattanSteps, type Building, type World } from './world';
 
 /**
  * Scenarios, medals and daily objectives (Pass 1). GDD: "Each scenario has 3 medal
@@ -30,7 +31,16 @@ export type Metric =
   | 'lodging'
   | 'amenities'
   | 'activities'
-  | 'decor';
+  | 'decor'
+  // Pass 10: the Main Building, and decoration topics.
+  /** Bedrooms in the Main Building; `superior` counts only Superior ones and Suites. */
+  | 'mainRooms'
+  | 'superior'
+  /** Places to eat, drink, relax or shop inside it. */
+  | 'mainVenues'
+  /** Different topics with a themed area, or whether one topic has one (`theme`). */
+  | 'topics'
+  | 'theme';
 
 /** Metrics shown with one decimal, as star ratings. */
 export const STAR_METRICS: Metric[] = ['rating', 'lodging', 'amenities', 'activities', 'decor'];
@@ -41,7 +51,17 @@ export interface Goal {
   label: string;
   /** For 'building': which building must exist. */
   building?: BuildingKind;
+  /** For 'theme': the decoration topic. */
+  theme?: DecorTheme;
 }
+
+/** What makes a mission play differently (Pass 10). */
+export type Twist = 'storms' | 'festivals' | 'oneRoof';
+export const TWISTS: Record<Twist, { icon: string; name: string; text: string }> = {
+  storms: { icon: '⛈️', name: 'Storm season', text: 'Storms about every third month' },
+  festivals: { icon: '🎪', name: 'Festivals', text: 'Far more guests every 6th month' },
+  oneRoof: { icon: '🏨', name: 'One roof', text: 'Bedrooms only in the Main Building' },
+};
 
 export type MedalTier = 'bronze' | 'silver' | 'gold';
 export const MEDALS: MedalTier[] = ['bronze', 'silver', 'gold'];
@@ -65,6 +85,11 @@ export interface ScenarioDef {
   needsResearch?: string[];
   /** Buildings this mission provides without research. */
   kit?: BuildingKind[];
+  /** Topics this mission lends for the Main Building, without research. */
+  kitTopics?: string[];
+  /** Research topic given for free with the first bronze. */
+  gift?: string;
+  twist?: Twist;
   /** An existing resort on the island at the start (Old Harbour). */
   prebuilt?: Prebuilt;
   /** How hard it plays, for the home screen. */
@@ -88,6 +113,7 @@ export const SCENARIOS: ScenarioDef[] = [
   // ---------- Coconut Key (open from the start) ----------
   {
     id: 'openForBusiness',
+    gift: 'beachStyle',
     name: 'Open for Business',
     island: 'coconutKey',
     level: 'beginner',
@@ -108,6 +134,7 @@ export const SCENARIOS: ScenarioDef[] = [
   },
   {
     id: 'islandKitchen',
+    gift: 'lobbyBar',
     name: 'Island Kitchen',
     island: 'coconutKey',
     level: 'beginner',
@@ -124,6 +151,7 @@ export const SCENARIOS: ScenarioDef[] = [
   // ---------- Twin Palms (3 points) ----------
   {
     id: 'lagoonDays',
+    gift: 'tropicalGarden',
     name: 'Lagoon Days',
     island: 'twinPalms',
     level: 'intermediate',
@@ -148,6 +176,7 @@ export const SCENARIOS: ScenarioDef[] = [
   },
   {
     id: 'familyCove',
+    gift: 'pirateCove',
     name: 'Family Cove',
     island: 'twinPalms',
     level: 'intermediate',
@@ -175,6 +204,7 @@ export const SCENARIOS: ScenarioDef[] = [
   },
   {
     id: 'hideaway',
+    gift: 'grandClassic',
     name: 'Couples’ Hideaway',
     island: 'twinPalms',
     level: 'intermediate',
@@ -199,9 +229,38 @@ export const SCENARIOS: ScenarioDef[] = [
       ],
     },
   },
+  {
+    id: 'grandHotel',
+    name: 'The Grand Hotel',
+    island: 'twinPalms',
+    level: 'intermediate',
+    blurb: 'One big building you design yourself. Draw its walls, then add a front desk, bedrooms, restaurants and a buffet.',
+    startMoney: 30000,
+    days: 42,
+    kitTopics: ['ensuite', 'restaurants'],
+    gift: 'roomComforts',
+    medals: {
+      bronze: [
+        { metric: 'building', target: 1, building: 'lobbyDesk', label: 'A Front Desk in the Main Building' },
+        { metric: 'mainRooms', target: 5, label: '5 bedrooms inside it' },
+        { metric: 'mainVenues', target: 1, label: 'A buffet or restaurant inside it' },
+      ],
+      silver: [
+        { metric: 'mainRooms', target: 12, label: '12 bedrooms in the Main Building' },
+        { metric: 'mainVenues', target: 2, label: '2 venues inside it' },
+        { metric: 'rating', target: 3.2, label: 'Reach a ★3.2 rating' },
+      ],
+      gold: [
+        { metric: 'mainRooms', target: 20, label: '20 bedrooms in the Main Building' },
+        { metric: 'mainVenues', target: 3, label: '2 restaurants and a buffet, or any 3 venues' },
+        { metric: 'lodging', target: 3.8, label: 'Reach Lodging ★3.8' },
+      ],
+    },
+  },
   // ---------- Far Sands (3 points) ----------
   {
     id: 'longBeach',
+    gift: 'luauNight',
     name: 'The Long Beach',
     island: 'farSands',
     level: 'intermediate',
@@ -227,6 +286,7 @@ export const SCENARIOS: ScenarioDef[] = [
   },
   {
     id: 'sunAndSea',
+    gift: 'wildlife',
     name: 'Sun & Sea',
     island: 'farSands',
     level: 'intermediate',
@@ -250,6 +310,7 @@ export const SCENARIOS: ScenarioDef[] = [
   // ---------- Old Harbour (10 points) ----------
   {
     id: 'newPaint',
+    gift: 'gardeners',
     name: 'New Paint',
     island: 'oldHarbour',
     level: 'advanced',
@@ -285,6 +346,7 @@ export const SCENARIOS: ScenarioDef[] = [
   },
   {
     id: 'jewel',
+    gift: 'fountains',
     name: 'Jewel of the Caribbean',
     island: 'oldHarbour',
     level: 'advanced',
@@ -311,6 +373,170 @@ export const SCENARIOS: ScenarioDef[] = [
         { metric: 'activities', target: 4.1, label: 'Activities ★4.1' },
         { metric: 'decor', target: 4.1, label: 'Decoration ★4.1' },
         { metric: 'rating', target: 4.3, label: 'A ★4.3 rating' },
+      ],
+    },
+  },
+  // ---------- Hawaii: Hanalei Bay ----------
+  {
+    id: 'aloha',
+    name: 'Aloha!',
+    island: 'hanaleiBay',
+    level: 'intermediate',
+    blurb: 'Torches, totems and hibiscus: give guests the Hawaii they dreamed of. Keep three Hawaiian items close together.',
+    startMoney: 20000,
+    days: 30,
+    guestBias: { backpacker: 1.6, party: 1.3 },
+    gift: 'waterFeatures',
+    medals: {
+      bronze: [
+        { metric: 'theme', target: 1, theme: 'hawaiian', label: 'Make a Hawaiian area (3 items close together)' },
+        { metric: 'served', target: 80, label: 'Host 80 guests' },
+      ],
+      silver: [
+        { metric: 'decor', target: 3.5, label: 'Reach Decoration ★3.5' },
+        { metric: 'served', target: 200, label: 'Host 200 guests' },
+      ],
+      gold: [
+        { metric: 'decor', target: 4, label: 'Reach Decoration ★4.0' },
+        { metric: 'topics', target: 3, label: 'Make 3 different themed areas' },
+        { metric: 'rating', target: 3.9, label: 'Reach a ★3.9 rating' },
+      ],
+    },
+  },
+  {
+    id: 'festival',
+    name: 'Festival Season',
+    island: 'hanaleiBay',
+    level: 'intermediate',
+    blurb: 'Every sixth month the whole bay fills with music, and far more guests. Be ready for the crowd.',
+    startMoney: 22000,
+    days: 36,
+    twist: 'festivals',
+    deadlines: { gold: 23 },
+    guestBias: { party: 1.8, backpacker: 1.3 },
+    gift: 'stylists',
+    medals: {
+      bronze: [{ metric: 'revenue', target: 20000, label: 'Earn 20,000 in revenue' }],
+      silver: [
+        { metric: 'revenue', target: 45000, label: 'Earn 45,000 in revenue' },
+        { metric: 'amenities', target: 3.5, label: 'Reach Amenities ★3.5' },
+      ],
+      gold: [
+        { metric: 'revenue', target: 45000, label: 'Earn 45,000 in revenue within 23 months' },
+        { metric: 'amenities', target: 3.8, label: 'Reach Amenities ★3.8' },
+      ],
+    },
+  },
+  {
+    id: 'retreat',
+    name: 'Quiet Retreat',
+    island: 'hanaleiBay',
+    level: 'intermediate',
+    blurb: 'Wellness guests want a spa, a garden and no noise at all. The far ends of the bay are the quietest.',
+    startMoney: 24000,
+    days: 36,
+    needsResearch: ['zenGarden'],
+    kit: ['spa'],
+    guestBias: { wellness: 3, couple: 1.4, party: 0.2 },
+    gift: 'moonGate',
+    medals: {
+      bronze: [
+        { metric: 'theme', target: 1, theme: 'zen', label: 'Make a Zen area (3 items close together)' },
+        { metric: 'building', target: 1, building: 'spa', label: 'Build a Spa' },
+      ],
+      silver: [
+        { metric: 'lodging', target: 3.6, label: 'Reach Lodging ★3.6' },
+        { metric: 'amenities', target: 3.6, label: 'Reach Amenities ★3.6' },
+      ],
+      gold: [
+        { metric: 'lodging', target: 4.1, label: 'Reach Lodging ★4.1' },
+        { metric: 'amenities', target: 4, label: 'Reach Amenities ★4.0' },
+        { metric: 'decor', target: 3.8, label: 'Reach Decoration ★3.8' },
+      ],
+    },
+  },
+  // ---------- Hawaii: Mauna Ahi ----------
+  {
+    id: 'oneRoof',
+    name: 'Everything Under One Roof',
+    island: 'maunaAhi',
+    level: 'intermediate',
+    blurb: 'The volcano leaves room for just one big hotel. All the bedrooms go in the Main Building: build out, then up.',
+    startMoney: 50000,
+    days: 42,
+    twist: 'oneRoof',
+    kitTopics: ['ensuite', 'roomComforts', 'restaurants'],
+    gift: 'jacuzzis',
+    medals: {
+      bronze: [
+        { metric: 'mainRooms', target: 11, label: '11 bedrooms in the Main Building' },
+        { metric: 'mainVenues', target: 2, label: '2 venues inside it' },
+      ],
+      silver: [
+        { metric: 'mainRooms', target: 14, label: '14 bedrooms in the Main Building' },
+        { metric: 'mainVenues', target: 3, label: '3 venues inside it' },
+        { metric: 'lodging', target: 3.2, label: 'Reach Lodging ★3.2' },
+      ],
+      gold: [
+        { metric: 'mainRooms', target: 22, label: '22 bedrooms in the Main Building' },
+        { metric: 'superior', target: 8, label: '8 of them Superior or Suites' },
+        { metric: 'lodging', target: 3.7, label: 'Reach Lodging ★3.7' },
+      ],
+    },
+  },
+  {
+    id: 'stormWatch',
+    name: 'Storm Watch',
+    island: 'maunaAhi',
+    level: 'advanced',
+    blurb: 'Storm after storm rolls in off the ocean. Keep guests dry and busy, and keep the roofs on.',
+    startMoney: 26000,
+    days: 36,
+    twist: 'storms',
+    gift: 'natureReserve',
+    medals: {
+      bronze: [
+        { metric: 'served', target: 120, label: 'Host 120 guests' },
+        { metric: 'rating', target: 3.1, label: 'Reach a ★3.1 rating' },
+      ],
+      silver: [
+        { metric: 'revenue', target: 45000, label: 'Earn 45,000 in revenue' },
+        { metric: 'rating', target: 3.6, label: 'Reach a ★3.6 rating' },
+      ],
+      gold: [
+        { metric: 'rating', target: 4, label: 'Reach a ★4.0 rating' },
+        { metric: 'activities', target: 3.6, label: 'Reach Activities ★3.6' },
+      ],
+    },
+  },
+  {
+    id: 'crown',
+    name: 'Crown of the Pacific',
+    island: 'maunaAhi',
+    level: 'advanced',
+    blurb: 'The grand finale: a famous hotel, gardens for every taste, and guests who have seen it all.',
+    startMoney: 35000,
+    days: 60,
+    needsResearch: ['fineDining'],
+    kitTopics: ['ensuite', 'roomComforts'],
+    gift: 'ecoResort',
+    guestBias: { vip: 2, business: 1.5 },
+    medals: {
+      bronze: [
+        { metric: 'mainRooms', target: 10, label: '10 bedrooms in the Main Building' },
+        { metric: 'topics', target: 2, label: 'Make 2 different themed areas' },
+        { metric: 'rating', target: 3.3, label: 'Reach a ★3.3 rating' },
+      ],
+      silver: [
+        { metric: 'superior', target: 10, label: '10 Superior bedrooms or Suites' },
+        { metric: 'topics', target: 4, label: 'Make 4 different themed areas' },
+        { metric: 'rating', target: 3.8, label: 'Reach a ★3.8 rating' },
+      ],
+      gold: [
+        { metric: 'mainRooms', target: 20, label: '20 bedrooms in the Main Building' },
+        { metric: 'topics', target: 5, label: 'Make 5 different themed areas' },
+        { metric: 'lodging', target: 4.1, label: 'Reach Lodging ★4.1' },
+        { metric: 'rating', target: 4.2, label: 'Reach a ★4.2 rating' },
       ],
     },
   },
@@ -432,7 +658,16 @@ export class Campaign {
       case 'families':
         return this.state.families ?? 0;
       case 'building':
+      case 'theme':
         return 0;
+      case 'mainRooms':
+        return this.wings((b) => HOTEL_KINDS.includes(b.kind)).reduce((n, b) => n + this.sim.capacity(b), 0);
+      case 'superior':
+        return this.wings((b) => b.kind === 'hotelSuperior' || b.kind === 'hotelSuite').reduce((n, b) => n + this.sim.capacity(b), 0);
+      case 'mainVenues':
+        return this.wings((b) => !HOTEL_KINDS.includes(b.kind) && b.kind !== 'lobbyDesk' && b.kind !== 'restrooms').length;
+      case 'topics':
+        return this.sim.appeal.topics().length;
       case 'rooms':
         return this.sim.world.buildings.reduce((n, b) => n + this.sim.capacity(b), 0);
       case 'revenue':
@@ -451,12 +686,17 @@ export class Campaign {
     }
   }
 
+  private wings(keep: (b: Building) => boolean): Building[] {
+    return this.sim.world.buildings.filter((b) => b.parentId !== undefined && keep(b));
+  }
+
   goalMet(g: Goal): boolean {
     return this.progress(g) >= g.target;
   }
 
   /** Progress shown for a goal (buildings: how many of that kind stand). */
   progress(g: Goal): number {
+    if (g.metric === 'theme') return g.theme && this.sim.appeal.topics().includes(g.theme) ? 1 : 0;
     return g.metric === 'building' ? this.sim.world.buildings.filter((b) => b.kind === g.building).length : this.metric(g.metric);
   }
 

@@ -28,6 +28,7 @@ npm run build      # type-check and build to dist/
 | Build | **Build** in the dock, pick a category, then drag a card onto the map or tap it and tap the map | `2`–`9`, then click |
 | Turn a building | **Rotate** | `R` (`Shift+R` back, `Shift`+wheel finely); hold `Alt` to stop it snapping to paths |
 | Turn and tilt the view | twist two fingers, or the two arrows | right-drag, or `Q`/`E` |
+| Design the Main Building | tap it to open the editor; pinch to zoom | click it; wheel zooms, `Ctrl/Cmd+Z` undoes |
 | Demolish (50% refund) | **Demolish**, then tap or drag | `X`, then click or drag |
 | Answer an island event | tap a choice | click, or `1`–`4` |
 | Undo (full refund) | **Undo** | `Ctrl/Cmd+Z` |
@@ -49,6 +50,7 @@ src/
     geometry.ts    turned rectangles: overlap, distance, corners
     strokes.ts     tidies what you draw into a path
     placing.ts     where a building snaps to beside a path
+    mainBuilding.ts  the hotel you design: walls, rooms, furniture, floors
     modules.ts     bolt-ons (balconies, water slide, terrace…)
     spots.ts       spot stars and building combos
     weather.ts     each month's weather, worked out from the resort's seed

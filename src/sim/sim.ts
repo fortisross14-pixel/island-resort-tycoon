@@ -643,6 +643,7 @@ export class Sim {
 
   /** Whether research allows a building yet. */
   buildGate(kind: BuildingKind): Result {
+    if (this.campaign?.def.twist === 'oneRoof' && BUILDINGS[kind].family === 'rooms' && kind !== 'mainBuilding' && !BUILDINGS[kind].component) return { ok: false, reason: 'All bedrooms go in the Main Building here' };
     if (!this.progression || this.research.isUnlocked(kind)) return { ok: true };
     // A mission can hand you a building before you've researched it (Pass 4).
     if (this.campaign?.def.kit?.includes(kind)) return { ok: true };
@@ -689,8 +690,9 @@ export class Sim {
 
   weather(month = this.day): Spell {
     if (!this.living) return { sky: 'sun', from: 0, to: 0 };
-    if (month !== this.day) return spellOf(this.life.seed, month);
-    if (this.spell?.month !== month) this.spell = { month, spell: spellOf(this.life.seed, month) };
+    const stormy = this.campaign?.def.twist === 'storms';
+    if (month !== this.day) return spellOf(this.life.seed, month, stormy);
+    if (this.spell?.month !== month) this.spell = { month, spell: spellOf(this.life.seed, month, stormy) };
     return this.spell.spell;
   }
 
@@ -904,7 +906,7 @@ export class Sim {
 
   /** Research a floor plan may use (everything in the sandbox). */
   hasTopic(id: string): boolean {
-    return !this.progression || this.research.done.has(id);
+    return !this.progression || this.research.done.has(id) || !!this.campaign?.def.kitTopics?.includes(id);
   }
 
   /**
@@ -1500,8 +1502,14 @@ export class Sim {
     return this.crowdFor(this.day);
   }
 
+  /** A festival month (Pass 10): the ferry is packed. */
+  festival(month = this.day): boolean {
+    return this.campaign?.def.twist === 'festivals' && month % 6 === 0;
+  }
+
   private crowdFor(month: number): number {
-    return arrivalsForDay(month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
+    const usual = arrivalsForDay(month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
+    return this.festival(month) ? Math.round(usual * 1.8) : usual;
   }
 
   /** Greeting needs the Welcome Center and someone on the morning greeting shift. */

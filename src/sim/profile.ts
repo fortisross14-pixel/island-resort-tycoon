@@ -56,6 +56,8 @@ export class Profile {
     this.earned = d.earned;
     this.medals = structuredClone(d.medals);
     this.finished = { ...d.finished };
+    // Gifts came with Pass 10: medals won before then count too.
+    for (const s of SCENARIOS) if (s.gift && this.medals[s.id]?.length) this.research.done.add(s.gift);
   }
 
   data(): ProfileData {
@@ -86,12 +88,16 @@ export class Profile {
   }
 
   /** Record a medal; returns the experience it paid and whether it was a first. */
-  awardMedal(mission: string, tier: MedalTier): { xp: number; first: boolean } {
+  awardMedal(mission: string, tier: MedalTier): { xp: number; first: boolean; gift?: string } {
     const first = !this.hasMedal(mission, tier);
     const xp = first ? FIRST_XP[tier] : REPEAT_XP[tier];
     if (first) (this.medals[mission] ??= []).push(tier);
     this.addXp(xp);
-    return { xp, first };
+    // The first medal on a mission brings a research topic, if you don't have it yet.
+    const gift = SCENARIOS.find((s) => s.id === mission)?.gift;
+    if (!first || !gift || this.research.done.has(gift)) return { xp, first };
+    this.research.done.add(gift);
+    return { xp, first, gift };
   }
 
   /** A mission ran its course: a little experience for the final rating. */
@@ -113,15 +119,35 @@ export class Profile {
     }, 0);
   }
 
+  /** Later archipelagos open with points from the one before. */
+  archipelagoOpen(id: string): boolean {
+    const o = ARCHIPELAGOS.find((x) => x.id === id)?.opensAt;
+    return !o || this.points(o.archipelago) >= o.points;
+  }
+
+  /** What to play next: an open mission without a medal, or else the easiest medal still missing. */
+  nextUp(): { mission: ScenarioDef; tier: MedalTier } | null {
+    const open = SCENARIOS.filter((s) => this.missionState(s).open);
+    for (const tier of MEDALS) {
+      const mission = open.find((s) => !this.medalAtLeast(s.id, tier));
+      if (mission) return { mission, tier };
+    }
+    return null;
+  }
+
   /** An island opens at a points total in its archipelago. */
   islandOpen(island: string): boolean {
     const a = archipelagoOf(island);
-    return !a || this.points(a.id) >= pointsToOpen(island);
+    return !a || (this.archipelagoOpen(a.id) && this.points(a.id) >= pointsToOpen(island));
   }
 
   /** A mission is open when its island is, and its research is done. */
   missionState(def: ScenarioDef): MissionState {
     const a = archipelagoOf(def.island);
+    if (a?.opensAt && !this.archipelagoOpen(a.id)) {
+      const from = ARCHIPELAGOS.find((x) => x.id === a.opensAt!.archipelago)!;
+      return { open: false, reason: `${a.opensAt.points} points in ${from.name} (you have ${this.points(from.id)})` };
+    }
     if (a && !this.islandOpen(def.island)) {
       const need = pointsToOpen(def.island);
       return { open: false, reason: `${need} points in ${a.name} (you have ${this.points(a.id)})` };

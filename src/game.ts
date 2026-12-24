@@ -23,7 +23,7 @@ import { NightReportView } from './ui/report';
 import { GoalsView, certificateHtml, milestoneHtml, type NewGameChoice } from './ui/goals';
 import { HomeScreen } from './ui/home';
 import { Profile, type ProfileData } from './sim/profile';
-import { MEDAL_NAMES, SCENARIOS, applyPrebuilt, type MedalTier } from './sim/scenario';
+import { MEDAL_NAMES, SCENARIOS, TWISTS, applyPrebuilt, type MedalTier } from './sim/scenario';
 import { islandLayout } from './sim/islands';
 
 /** The sandbox is played on the biggest island so far. */
@@ -561,8 +561,9 @@ export class Game {
     const b = this.world.buildings;
     const c = this.coachBase;
     return {
+      hotel: this.mainBuilding ? 1 : 0,
       newPaths: this.world.pathTiles().length - c.paths,
-      rooms: b.filter((x) => BUILDINGS[x.kind].family === 'rooms').length,
+      rooms: b.filter((x) => BUILDINGS[x.kind].family === 'rooms' && x.kind !== 'mainBuilding').length,
       food: b.filter((x) => BUILDINGS[x.kind].family === 'food').length,
       playing: this.speed > 0,
       arrived: c.arrived,
@@ -578,7 +579,9 @@ export class Game {
   /** Start the guided first day on a fresh island, paused so the player can build first. */
   private startCoach(): void {
     this.coachBase = { paths: this.world.pathTiles().length, arrived: false, checkedIn: 0, night: false };
-    this.coach.start();
+    // Missions about the Main Building teach that first.
+    const goals = this.sim.campaign?.def.medals.bronze ?? [];
+    this.coach.start(goals.some((g) => g.metric === 'mainRooms'));
     this.setSpeed(0);
   }
 
@@ -692,7 +695,7 @@ export class Game {
 
   private showReport(r: NightReport): void {
     const s = this.sim.weather(this.world.day + 1).sky;
-    this.report.forecast = s === 'sun' ? '' : `${SKY_ICONS[s]} ${SKY_NAMES[s]}`;
+    this.report.forecast = [this.sim.festival(this.world.day + 1) ? '🎪 Festival' : '', s === 'sun' ? '' : `${SKY_ICONS[s]} ${SKY_NAMES[s]}`].filter(Boolean).join(' · ');
     this.report.show(r);
   }
 
@@ -702,7 +705,10 @@ export class Game {
     const d = this.world.day;
     this.hud.setSky(
       say(sky),
-      [d, d + 1, d + 2].map((m, i) => ({ when: i ? monthName(m) : 'This month', ...say(this.sim.weather(m).sky) })),
+      [d, d + 1, d + 2].map((m, i) => {
+        const w = say(this.sim.weather(m).sky);
+        return { when: i ? monthName(m) : 'This month', ...w, name: this.sim.festival(m) ? `${w.name} · 🎪 Festival` : w.name };
+      }),
     );
   }
 
@@ -1247,7 +1253,7 @@ export class Game {
     this.save();
     if ('scenario' in choice && choice.tutorial) return this.startCoach();
     this.coach.finish();
-    this.hud.toast(scenario ? `${scenario.name}: ${scenario.prebuilt ? 'the old resort needs work' : 'build rooms and paths before the first ferry'}` : 'Sandbox: everything is unlocked', 'info');
+    this.hud.toast(scenario ? `${scenario.name}: ${scenario.twist ? `${TWISTS[scenario.twist].icon} ${TWISTS[scenario.twist].text.toLowerCase()}` : scenario.prebuilt ? 'the old resort needs work' : 'build rooms and paths before the first ferry'}` : 'Sandbox: everything is unlocked', 'info');
   }
 
   /** Listen to the current scenario for medals, objectives and the end. */

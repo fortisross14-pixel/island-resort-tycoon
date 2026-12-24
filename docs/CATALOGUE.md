@@ -9,34 +9,95 @@ Changes from the GDD: themed restaurants move from tier 1 to **tier 2**, and tie
 
 Status: ✅ in the game · ⏳ planned.
 
-## Research
+## Research (Pass 10: six trees)
 
-Points: 1 per review star, plus 4 a night per Research Office. A topic is bought outright with points. Each tier needs any 2 topics of the tier below; premium topics also need ★3, luxury ★4 (Water Villas ★4.5).
+A topic opens once the topics it grows from are done; some also need a star rating in the resort.
+Every mission's first medal gives one topic for free. Points come from medals, and in the resort
+from reviews and Research Offices.
 
-| Tier | Hospitality | Dining | Leisure | Operations |
-|---|---|---|---|---|
-| 1 | Standard Rooms (18) | Beach Bar (15) | Pool (20), Gift Shop (12) | Front Desk (15) |
-| 2 | Garden Bungalows (60, ★3), Tall Buildings (40: 6 floors) | Themed Restaurants (60, ★3) | Gym (45), Spa (65, ★3), Boutique (50, ★3), Kids' Club (45) | Dive Shop (55, ★3) |
-| 3 | Suites (90, ★4) | Fine Dining (90, ★4) | Nightclub (100, ★3), Movie Theater (70) | Conference Hall (80, ★3) |
-| 4 | Water Villas (140, ★4.5) | — | Marina (120, ★4) | Helipad (120, ★4) |
+### Rooms
 
-### Upgrades (Pass 9)
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Standard Rooms | 18 |  | Mid-class rooms couples expect |
+| Garden Bungalows | 60, ★3 | Standard Rooms | Premium rooms in the green |
+| Suites | 90, ★4 | Garden Bungalows | Luxury rooms VIPs expect |
+| Water Villas | 140, ★4.5 | Suites | The finest rooms, over the sea |
+| Tall Buildings | 40 | Standard Rooms | Room buildings up to 6 floors |
+| Rooftop Pools | 35 | Tall Buildings and Pool | A pool on top of your rooms |
+| Bathrooms | 14 |  | Main Building: a bathroom in the room |
+| Jacuzzis | 45 | Bathrooms | Main Building: for Superior rooms and Suites |
+| Better Beds | 16 |  | Every room match +5 |
+| Room Comforts | 26 | Better Beds | Main Building: sofas, TVs, pianos, Lounge |
+| Minibars | 24 | Room Comforts | Main Building: a cold drink in the room |
 
-These improve the whole resort instead of unlocking a building.
+### Food
 
-| Topic | Tier | Cost | Needs | Effect |
-|---|---|---|---|---|
-| Better Beds | 1 | 16 | | every room match +5 |
-| Bulk Suppliers | 1 | 16 | | supplies cost a quarter less |
-| Travel Brochures | 1 | 18 | | 1 more party a month |
-| Rooftop Pools | 2 | 35 | Pool | unlocks the rooftop pool bolt-on |
-| Solar Power | 2 | 30 | | unlocks the solar panels bolt-on |
-| Storm Shutters | 2 | 25 | | storms do no damage |
-| Happy Hour | 2 | 30 | Beach Bar | bars and clubs fill up after 17:00 |
-| Golf Carts | 2 | 45 | Front Desk | guests cross the island 40% faster |
-| Loyalty Card | 3 | 70 | Better Beds, Travel Brochures | 3 more parties a month |
-| Chef School | 3 | 60 | Bulk Suppliers, Themed Restaurants | meals fill more and are better liked |
-| Eco Resort | 4 | 100 | Solar Power, Storm Shutters | all upkeep a quarter less |
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Bulk Suppliers | 16 |  | Supplies cost a quarter less |
+| Themed Restaurants | 60, ★3 | Bulk Suppliers | Italian, Seafood and Asian |
+| Fine Dining | 90, ★4 | Themed Restaurants | Luxury meals |
+| Chef School | 60 | Themed Restaurants | Every meal fills and pleases more |
+| Beach Bar | 15 |  | Drinks on the shore |
+| Lobby Bar | 22 | Beach Bar | Main Building: a bar inside |
+| Beach Club | 50 | Beach Bar | Daybeds and drinks on the sand |
+| Happy Hour | 30 | Beach Bar | Bars fill up after 17:00 |
+| Nightclub | 100, ★3 | Happy Hour | Party groups love it; neighbours don’t |
+
+### Decor
+
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Beach Life | 10 |  | Sandcastles and life rings |
+| Luau Night | 12 |  | Fire pit and lei stand |
+| Carnival | 12 |  | Steel drums and flower boats |
+| Pirate Cove | 22 | Carnival | Treasure, a cannon, a black flag |
+| Grand Classic | 18 |  | Rose urns and a street clock |
+| Marble and Water | 26 | Grand Classic | A fountain and a statue |
+| Stylists | 40 | Marble and Water | Themed areas look even better |
+| Zen Garden | 22 | Tropical Garden | Lanterns, bonsai and bamboo |
+| Moon Gate | 24 | Zen Garden | The showpiece of a Zen garden |
+
+### Nature
+
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Tropical Garden | 10 |  | Ferns, topiary, a flower arch |
+| Water Features | 24 | Tropical Garden | A koi pond and a waterfall |
+| Wildlife | 24 | Tropical Garden | Flamingos and parrots |
+| Nature Reserve | 50 | Wildlife | Sea views and jungle please twice as much |
+| Gardeners | 22 | Tropical Garden | Decoration wears out far slower |
+| Solar Power | 30 |  | Solar panels cut upkeep by a third |
+| Storm Shutters | 25 | Solar Power | Storms do no damage |
+| Eco Resort | 100 | Storm Shutters | All upkeep a quarter less |
+
+### Fun
+
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Pool | 20 |  | Free fun and comfort |
+| Gym | 45 | Pool | Comfort and a little fun |
+| Spa | 65, ★3 | Pool | Premium comfort and rest |
+| Kids’ Club | 45 | Pool | Keeps families happy |
+| Movie Theater | 70 | Kids’ Club | Big crowds, rainy-day fun |
+| Gift Shop | 12 |  | Souvenirs for every budget |
+| Boutique | 50, ★3 | Gift Shop | Premium shopping |
+| Watersports | 14 |  | Kayak tours on calm water |
+| Dive Shop | 55, ★3 | Watersports | Dive trips from the shore |
+| Marina | 120, ★4 | Dive Shop | Yacht trips |
+
+### Resort
+
+| Topic | Cost | After | What it does |
+|---|---|---|---|
+| Front Desk | 15 |  | Auto-assign and longer patience |
+| Golf Carts | 45 | Front Desk | Guests get around 40% faster |
+| Conference Hall | 80, ★3 | Front Desk | Brings business guests |
+| Helipad | 120, ★4 | Conference Hall | VIPs fly in |
+| Travel Brochures | 18 |  | 1 more party every month |
+| Loyalty Card | 70 | Travel Brochures and Better Beds | 3 more parties every month |
+| Excursions | 20 |  | Boat tours to the sea life |
 
 ## Bolt-ons (Pass 9)
 
@@ -101,19 +162,35 @@ Up to four a building. Ground ones need free land beside it. Taking one off give
 | Conference Hall | 4×3 | 3 | Premium | ✅ | Brings Business guests, who hold events here (70 each); needs ★3 |
 | Helipad | 3×3 | 4 | Luxury | ✅ | Triples VIP arrivals; noisy; needs ★4 |
 
-## Decor (Pass 4)
+## Decor (Pass 4, topics in Pass 10)
 
 Decor stands on any tile of your land, needs no path, and adds **appeal** that fades out to its
-radius. Appeal feeds the **Decoration** rating as guests walk past. Three or more of one theme
-within 3 tiles get a 25% bonus; two of each theme side by side clash (−15%); more than four items
-in a 3×3 square is clutter; buildings below 50% condition spoil the view nearby.
+radius. Appeal feeds the **Decoration** rating as guests walk past. More than four items in a 3×3
+square is clutter; buildings below 50% condition spoil the view nearby.
+
+Every item can belong to one of seven **topics**. Three of one topic within 3 tiles make a
+**themed area** (+25%); two topics that don't suit each other side by side clash (−15%). Garden,
+Beach and Grand Classic go with everything, and Pirate goes with Caribbean. A guest who loves a
+topic likes its areas more.
+
+| Topic | Loved by | More items from research |
+|---|---|---|
+| Garden | couples, wellness guests | Tropical Garden, Water Features, Wildlife |
+| Beach | backpackers, families | Beach Style |
+| Hawaiian | backpackers, party guests | Luau Night |
+| Caribbean | couples, party guests | Carnival |
+| Pirate | families | Pirate Cove |
+| Zen | wellness guests, VIPs | Zen Garden, Moon Gate |
+| Grand Classic | VIPs, business guests | Grand Classic, Fountains |
+
+The first items (always available), before Pass 10's 24 new ones:
 
 | Item | Cost | Appeal | Radius | Theme | Note |
 |---|---|---|---|---|---|
 | Palm Tree | 150 | 6 | 2 | — | |
 | Bench | 100 | 3 | 1 | — | |
 | Lamp Post | 180 | 4 | 2 | — | |
-| Beach Chairs | 250 | 7 | 2 | — | sand only |
+| Beach Chairs | 250 | 7 | 2 | Beach | sand only |
 | Hibiscus Bed | 120 | 5 | 2 | Hawaiian | |
 | Tiki Torch | 160 | 5 | 2 | Hawaiian | |
 | Surfboard Rack | 350 | 8 | 2 | Hawaiian | sand only |

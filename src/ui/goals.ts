@@ -1,3 +1,4 @@
+import { NODES } from '../sim/research';
 import { islandDef } from '../sim/islands';
 import { duration, monthYear } from '../sim/calendar';
 import { MEDALS, MEDAL_NAMES, SCENARIOS, type Campaign, type MedalTier, STAR_METRICS } from '../sim/scenario';
@@ -184,7 +185,7 @@ export function certificateHtml(c: Campaign, xp = 0, totalXp = 0): string {
  * player chooses between the islands and playing on for the next medal. `won` lists the
  * medals won at this moment (two can land on the same night), lowest first.
  */
-export function milestoneHtml(c: Campaign, won: Array<{ tier: MedalTier; xp: number; first: boolean }>, animate: boolean): string {
+export function milestoneHtml(c: Campaign, won: Array<{ tier: MedalTier; xp: number; first: boolean; gift?: string }>, animate: boolean): string {
   const top = won[won.length - 1].tier;
   const next = MEDALS[MEDALS.indexOf(top) + 1] as MedalTier | undefined;
   const canNext = next && !c.missed(next) && !c.state.finished;
@@ -201,6 +202,7 @@ export function milestoneHtml(c: Campaign, won: Array<{ tier: MedalTier; xp: num
     )
     .join('');
   const xp = won.reduce((s, w) => s + w.xp, 0);
+  const gift = NODES.find((n) => won.some((w) => w.gift === n.id));
   const firsts = won.filter((w) => w.first).length;
   const nextLine = canNext
     ? `<div class="next-medal" style="--d:${(delay + 0.15).toFixed(2)}s"><span>${MEDAL_ICON[next]}</span><div><b>Next: ${MEDAL_NAMES[next]}</b><small>${c.def.medals[next].map((g) => g.label).join(' · ')}</small></div></div>`
@@ -213,6 +215,7 @@ export function milestoneHtml(c: Campaign, won: Array<{ tier: MedalTier; xp: num
     <h2>${MEDAL_NAMES[top]} achieved!</h2>
     <ul class="won-goals">${goals}</ul>
     <p class="xp-line" style="--d:${delay.toFixed(2)}s">⭐ +${xp} XP${firsts ? (firsts === won.length ? ' · first time' : '') : ' · repeat'}<span data-finalxp></span></p>
+    ${gift ? `<p class="gift">🎁 Free research: <b>${gift.name}</b><small>${gift.blurb}</small></p>` : ''}
     ${nextLine}
     <div class="choices" style="--d:${(delay + 0.3).toFixed(2)}s">
       <button class="start" data-keep>${keep}</button>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIRST_XP, Profile, REPEAT_XP } from '../src/sim/profile';
 import { SCENARIOS } from '../src/sim/scenario';
+import { NODES } from '../src/sim/research';
 import { Sim } from '../src/sim/sim';
 import { World } from '../src/sim/world';
 import { islandLayout } from '../src/sim/islands';
@@ -10,7 +11,7 @@ const mission = (id: string) => SCENARIOS.find((s) => s.id === id)!;
 describe('profile (Pass 4 step 4)', () => {
   it('pays a lot for a first medal and a little for repeats', () => {
     const p = new Profile();
-    expect(p.awardMedal('openForBusiness', 'bronze')).toEqual({ xp: FIRST_XP.bronze, first: true });
+    expect(p.awardMedal('openForBusiness', 'bronze')).toMatchObject({ xp: FIRST_XP.bronze, first: true });
     expect(p.awardMedal('openForBusiness', 'bronze')).toEqual({ xp: REPEAT_XP.bronze, first: false });
     expect(p.awardMedal('openForBusiness', 'gold')).toEqual({ xp: FIRST_XP.gold, first: true });
     expect(p.xp).toBe(FIRST_XP.bronze + REPEAT_XP.bronze + FIRST_XP.gold);
@@ -49,6 +50,35 @@ describe('profile (Pass 4 step 4)', () => {
     expect(p.missionState(mission('newPaint')).open).toBe(false);
     p.awardMedal('longBeach', 'bronze');
     expect(p.missionState(mission('newPaint')).open).toBe(true);
+  });
+
+  it('Hawaii opens with 8 points in the Caribbean (Pass 10)', () => {
+    const p = new Profile();
+    for (const id of ['openForBusiness', 'islandKitchen']) p.awardMedal(id, 'gold');
+    expect(p.missionState(mission('aloha'))).toEqual({ open: false, reason: '8 points in The Caribbean (you have 6)' });
+    expect(p.islandOpen('hanaleiBay')).toBe(false);
+    p.awardMedal('lagoonDays', 'silver');
+    expect(p.missionState(mission('aloha')).open).toBe(true);
+    expect(p.missionState(mission('oneRoof'))).toEqual({ open: false, reason: '4 points in Hawaii (you have 0)' });
+  });
+
+  it('a first medal brings a research topic, also for medals won before gifts existed', () => {
+    const p = new Profile();
+    const gift = mission('openForBusiness').gift!;
+    expect(p.awardMedal('openForBusiness', 'bronze').gift).toBe(gift);
+    expect(p.awardMedal('openForBusiness', 'silver').gift).toBeUndefined();
+    expect(p.research.done.has(gift)).toBe(true);
+    const old = new Profile({ version: 1, xp: 5, earned: 5, research: [], medals: { familyCove: ['bronze'] }, finished: {} });
+    expect(old.research.done.has(mission('familyCove').gift!)).toBe(true);
+    expect(old.xp).toBe(5);
+    for (const s of SCENARIOS) for (const id of [s.gift!, ...(s.kitTopics ?? []), ...(s.needsResearch ?? [])]) expect(NODES.some((n) => n.id === id), `${s.id}: ${id}`).toBe(true);
+  });
+
+  it('points to the next mission worth playing', () => {
+    const p = new Profile();
+    expect(p.nextUp()).toMatchObject({ mission: { id: 'openForBusiness' }, tier: 'bronze' });
+    p.awardMedal('openForBusiness', 'gold');
+    expect(p.nextUp()).toMatchObject({ mission: { id: 'islandKitchen' }, tier: 'bronze' });
   });
 
   it('every mission can eventually be opened', () => {

@@ -2,27 +2,23 @@ import { ISLANDS, islandDef, islandMap, type IslandDef } from '../sim/islands';
 import { FIRST_XP, REPEAT_XP, type Profile } from '../sim/profile';
 import { NODES, type Branch } from '../sim/research';
 import { tabsHtml, treeHtml } from './researchTree';
-import { ARCHIPELAGOS, pointsToOpen } from '../sim/archipelago';
+import { ARCHIPELAGOS, archipelagoOf, pointsToOpen } from '../sim/archipelago';
 import { BUILDINGS } from '../sim/buildings';
-import { MEDALS, MEDAL_NAMES, SCENARIOS } from '../sim/scenario';
+import { MEDALS, MEDAL_NAMES, SCENARIOS, TWISTS } from '../sim/scenario';
 import { duration } from '../sim/calendar';
 import type { NewGameChoice } from './goals';
 import { INSTALL_STEPS, installWay, onInstallChange, promptInstall } from './install';
 
 const MEDAL_ICON = { bronze: '🥉', silver: '🥈', gold: '🥇' } as const;
 
-/** Archipelagos still to come, each with its own islands, decor and activities. */
-const NEXT = [
-  { name: 'Hawaii', theme: 'Volcanoes and land excursions' },
-  { name: 'The Balearics', theme: 'Nightlife' },
-  { name: 'Thailand', theme: 'Coming later' },
-];
 /** Where each island sits on the archipelago map (percent of the map). */
 const PLACES: Record<string, { x: number; y: number; w: number }> = {
   coconutKey: { x: 16, y: 66, w: 22 },
   twinPalms: { x: 45, y: 40, w: 28 },
   farSands: { x: 77, y: 66, w: 32 },
   oldHarbour: { x: 82, y: 24, w: 24 },
+  hanaleiBay: { x: 28, y: 44, w: 38 },
+  maunaAhi: { x: 71, y: 54, w: 46 },
 };
 const LEVELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' } as const;
 
@@ -169,6 +165,11 @@ export class HomeScreen {
         this.hide();
         return this.h.onContinue();
       }
+      const at = t.closest<HTMLElement>('[data-arch]');
+      if (at) {
+        this.island = ARCHIPELAGOS.find((a) => a.id === at.dataset.arch)!.islands[0].island;
+        return this.render();
+      }
       const tab = t.closest<HTMLElement>('[data-branch]');
       if (tab) {
         this.branch = tab.dataset.branch as Branch;
@@ -243,7 +244,8 @@ export class HomeScreen {
 
   private islandsHtml(): string {
     const p = this.profile;
-    const arch = ARCHIPELAGOS[0];
+    const arch = archipelagoOf(this.island) ?? ARCHIPELAGOS[0];
+    const archOpen = p.archipelagoOpen(arch.id);
     const points = p.points(arch.id);
     const maxPoints = SCENARIOS.filter((m) => arch.islands.some((i) => i.island === m.island)).length * 3;
     const isles = ISLANDS.filter((d) => arch.islands.some((i) => i.island === d.id)).map((d) => {
@@ -252,14 +254,17 @@ export class HomeScreen {
       const missions = SCENARIOS.filter((s) => s.island === d.id);
       const medals = missions.map((m) => p.best(m.id)).filter(Boolean).length;
       const open = p.islandOpen(d.id);
-      const tag = open ? `${medals}/${missions.length} 🏅` : `🔒 ${pointsToOpen(d.id)} pts`;
+      const tag = open ? `${medals}/${missions.length} 🏅` : pointsToOpen(d.id) ? `🔒 ${pointsToOpen(d.id)} pts` : '🔒';
       return `<button class="isle ${this.island === d.id ? 'on' : ''} ${open ? '' : 'locked'}" data-island="${d.id}" style="left:${at.x}%;top:${at.y}%;width:${at.w}%">
         <img src="${this.maps.get(d.id)}" alt="" />
         <span><b>${d.name}</b> ${tag}</span>
       </button>`;
     }).join('');
+    const tabs = `<nav class="arch-tabs" role="tablist">${ARCHIPELAGOS.map((a) => `<button role="tab" data-arch="${a.id}" class="${a.id === arch.id ? 'on' : ''}" aria-selected="${a.id === arch.id}">${p.archipelagoOpen(a.id) ? '' : '🔒 '}${a.name}</button>`).join('')}</nav>`;
+    const up = p.nextUp();
+    const upHtml = up && !this.canContinue ? `<button class="next-up" data-mission="${up.mission.id}"><span>${MEDAL_ICON[up.tier]}</span><div><small>Next up · ${islandDef(up.mission.island).name}</small><b>${up.mission.name}</b></div><i class="chev" aria-hidden="true">›</i></button>` : '';
+    const gate = arch.opensAt && !archOpen ? `<p class="arch-lock">🔒 Opens at ${arch.opensAt.points} points in ${ARCHIPELAGOS.find((a) => a.id === arch.opensAt!.archipelago)!.name} (you have ${p.points(arch.opensAt.archipelago)})</p>` : '';
     const archHead = `<div class="arch-head"><div><b class="an">${arch.name}</b><small>${arch.theme}</small></div><div class="points" title="Bronze 1, silver 2, gold 3: your best medal on each mission">🏅 <span class="n">${points}</span> / ${maxPoints} points</div></div>`;
-    const next = `<div class="next-arch">${NEXT.map((a) => `<span><b>${a.name}</b><small>${a.theme}</small></span>`).join('')}</div>`;
     const def = islandDef(this.island);
     const missions = SCENARIOS.filter((s) => s.island === def.id)
       .map((m) => {
@@ -267,7 +272,7 @@ export class HomeScreen {
         const best = p.best(m.id);
         return `<button class="mission ${st.open ? '' : 'locked'}" data-mission="${m.id}">
           <span class="m-top"><b>${m.name}</b><span class="medals">${this.medalRow(m.id)}</span></span>
-          <span class="m-sub"><em class="lvl ${m.level}">${LEVELS[m.level]}</em>${
+          <span class="m-sub"><em class="lvl ${m.level}">${LEVELS[m.level]}</em>${m.twist ? `<span title="${TWISTS[m.twist].text}">${TWISTS[m.twist].icon}</span>` : ''}${
             st.open ? `<span>${best ? `Best: ${MEDAL_NAMES[best]}` : duration(m.days)}</span>` : '<span class="lock">🔒 Locked</span>'
           }<i class="chev" aria-hidden="true">›</i></span>
         </button>`;
@@ -276,8 +281,8 @@ export class HomeScreen {
     const sandbox = p.sandboxOpen
       ? `<button class="mission sandbox" data-sandbox><span class="m-top"><b>Sandbox</b></span><span class="m-sub"><span>Every building, 50,000 coins, no goals</span><i class="chev" aria-hidden="true">›</i></span></button>`
       : `<div class="mission sandbox locked"><span class="m-top"><b>Sandbox</b></span><span class="m-sub"><span class="lock">🔒 A medal on both beginner missions</span></span></div>`;
-    const islandLock = p.islandOpen(def.id) ? '' : `<p class="lock-note">🔒 Opens at ${pointsToOpen(def.id)} points in ${arch.name} (you have ${points})</p>`;
-    return `${archHead}<div class="sea-map">${isles}</div>${next}
+    const islandLock = p.islandOpen(def.id) || !archOpen ? '' : `<p class="lock-note">🔒 Opens at ${pointsToOpen(def.id)} points in ${arch.name} (you have ${points})</p>`;
+    return `${upHtml}${tabs}${archHead}${gate}<div class="sea-map ${arch.id}">${isles}</div>
       <section class="island-card">
         <h2>${def.name} <small>${def.scale} island</small></h2>${islandLock}
         <p class="muted">${def.blurb}</p>
@@ -310,7 +315,10 @@ export class HomeScreen {
       m.kit?.length ? `Includes ${m.kit.map((k) => BUILDINGS[k].name).join(', ')}` : '',
       m.needsResearch?.length ? `Needs ${m.needsResearch.map((id) => NODES.find((n) => n.id === id)?.name ?? id).join(', ')}` : '',
       m.prebuilt ? 'Starts with an old resort' : '',
+      m.twist ? `${TWISTS[m.twist].icon} ${TWISTS[m.twist].name}: ${TWISTS[m.twist].text}` : '',
+      m.kitTopics?.length ? `Lends you ${m.kitTopics.map((id) => NODES.find((n) => n.id === id)!.name).join(', ')}` : '',
     ].filter(Boolean);
+    const gift = m.gift ? NODES.find((n) => n.id === m.gift) : undefined;
     const goals = MEDALS.map((t) => {
       const won = p.hasMedal(m.id, t);
       const xp = won ? `${REPEAT_XP[t]} XP again` : `${FIRST_XP[t]} XP`;
@@ -323,6 +331,7 @@ export class HomeScreen {
       <p>${m.blurb}</p>
       ${extras.length ? `<p class="chips">${extras.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
       <ul class="goals">${goals}</ul>
+      ${gift ? `<p class="gift">🎁 First medal: <b>${gift.name}</b> research ${p.best(m.id) ? '✓' : 'for free'}</p>` : ''}
       ${
         st.open
           ? `<label class="guide"><input type="checkbox" data-tutorial ${this.guide ? 'checked' : ''} /> Guide me through the first day</label>
