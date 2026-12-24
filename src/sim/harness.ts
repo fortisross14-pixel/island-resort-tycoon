@@ -45,6 +45,8 @@ export interface RunOptions {
   scenario?: string | null;
   /** Play a mission on its own island, with its money, prebuilt resort and research (Pass 4). */
   mission?: string;
+  /** Weather, spots, events and upgrades, as in the real game (Pass 9). */
+  living?: boolean;
 }
 
 /** A mission's opening: a spine north from the dock, a walk along the shore, two Basic Rooms and a Snack Bar. */
@@ -296,6 +298,10 @@ export function runPlaytest(opts: RunOptions): { log: DayLog[]; analysis: Analys
   sim.progression = true;
   // The player researched what the mission needs before starting it.
   for (const id of mission?.needsResearch ?? []) sim.research.done.add(id);
+  if (opts.living) {
+    sim.living = true;
+    sim.startLife((opts.seed ?? 1) * 7919);
+  }
   sim.startScenario(scenario);
   sim.pauseAtNight = true;
   sim.autoCheckIn = true; // the bot always places guests in their best room

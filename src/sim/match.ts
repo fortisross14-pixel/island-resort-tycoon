@@ -1,4 +1,5 @@
 import { BUILDINGS, type BuildingKind } from './buildings';
+import { hasModule } from './modules';
 import type { PathGraph } from './pathGraph';
 import type { Building, Tile, World } from './world';
 
@@ -72,9 +73,10 @@ function nearKind(paths: PathGraph, world: World, room: Building, kind: Building
 }
 
 function isQuiet(world: World, room: Building): boolean {
+  if (hasModule(room, 'garden')) return true;
   const tiles = world.tilesOf(room);
   for (const b of world.buildings) {
-    if (!BUILDINGS[b.kind].noisy) continue;
+    if (!BUILDINGS[b.kind].noisy && !hasModule(b, 'stage')) continue;
     for (const f of world.tilesOf(b))
       for (const t of tiles) if (Math.max(Math.abs(f.x - t.x), Math.abs(f.y - t.y)) <= NOISE_RADIUS) return false;
   }

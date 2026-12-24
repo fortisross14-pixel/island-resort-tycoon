@@ -63,6 +63,10 @@ import {
 } from './activities';
 import { Campaign, type CampaignState, scenarioDef } from './scenario';
 import { Rng } from './rng';
+import { eventById, ISLAND_EVENTS, type IslandEvent, type Outcome } from './islandEvents';
+import { MODULES, hasModule } from './modules';
+import { spotOf, type Spot } from './spots';
+import { skyAt, skyPull, spellOf, type Sky, type Spell } from './weather';
 import { floorsOf, type Building, type Result, type Tile, type World } from './world';
 import { ELEVATOR_ABOVE, MAX_FLOORS_EARLY, MAX_FLOORS_RESEARCHED, ROOMS_PER_FLOOR, type BuildingKind } from './buildings';
 
@@ -99,6 +103,8 @@ export const ROOMS_PER_BUILDING = 2;
 export const MAX_GUESTS = 150;
 /** How long a party waits on the pier for a room before giving up (2 game hours). */
 export const PATIENCE_SECONDS = 2 * SECONDS_PER_GAME_HOUR;
+/** Places that come alive in the evening. */
+const LATE = new Set<BuildingKind>(['beachBar', 'beachClub', 'nightclub', 'fineDining']);
 /** Timer value meaning "inside until morning". */
 const OVERNIGHT = 1e9;
 
@@ -491,7 +497,24 @@ export interface SimSnapshot {
   ferry: Ferry;
   guests: Guest[];
   today: DayStats;
+  /** Weather and island events (Pass 9; older saves start fresh). */
+  living?: LivingState;
 }
+
+export interface LivingState {
+  seed: number;
+  dice: number;
+  /** The event waiting for an answer. */
+  event: string | null;
+  lastEvent: number;
+  seen: string[];
+  /** What this month's events changed. */
+  parties: number;
+  supplies: number;
+  noBeach: boolean;
+}
+
+const freshLiving = (seed: number): LivingState => ({ seed, dice: seed ^ 0x5bd1e995, event: null, lastEvent: 0, seen: [], parties: 0, supplies: 1, noBeach: false });
 
 export type SimEvent =
   | { type: 'ferryArriving' }
@@ -504,6 +527,12 @@ export type SimEvent =
   | { type: 'review'; review: Review }
   | { type: 'night'; report: NightReport }
   | { type: 'researched'; id: string }
+  /** The weather turned (Pass 9). */
+  | { type: 'sky'; sky: Sky }
+  /** A storm battered the buildings this month. */
+  | { type: 'stormDamage'; buildings: number }
+  /** Something happened and wants an answer: see `sim.event`. */
+  | { type: 'islandEvent'; event: IslandEvent }
   | { type: 'newDay'; day: number; yesterday: DayStats };
 
 const emptyStats = (): DayStats => ({
@@ -589,11 +618,23 @@ export class Sim {
   private rng = new Rng();
   private nextGuestId = 1;
   private stale = false;
+  /**
+   * Weather, island events, good spots and research upgrades (Pass 9). The game turns it on;
+   * tests of the older rules leave it off.
+   */
+  living = false;
+  private life: LivingState = freshLiving(1);
+  private spell: { month: number; spell: Spell } | null = null;
+  private lastSky: Sky = 'sun';
+  private spots = new Map<number, Spot>();
   private listeners = new Set<(e: SimEvent) => void>();
 
   constructor(readonly world: World) {
     this.paths = new PathGraph(world);
-    world.onChange(() => (this.stale = true));
+    world.onChange(() => {
+      this.stale = true;
+      this.spots.clear();
+    });
     world.gate = (kind) => this.buildGate(kind);
     this.appeal = new AppealMap(world);
   }
@@ -622,6 +663,120 @@ export class Sim {
 
   get researchNodes() {
     return NODES.map((node) => ({ node, status: this.research.status(node, this.rating) }));
+  }
+
+  // ---------- the living island (Pass 9) ----------
+
+  /** An upgrade is in effect (everything is in the sandbox). */
+  upgraded(id: string): boolean {
+    return this.living && (!this.progression || this.research.done.has(id));
+  }
+
+  /** Give this resort its own weather and events. */
+  startLife(seed: number): void {
+    this.life = freshLiving(seed | 0);
+    this.spell = null;
+    this.lastSky = 'sun';
+  }
+
+  weather(month = this.day): Spell {
+    if (!this.living) return { sky: 'sun', from: 0, to: 0 };
+    if (month !== this.day) return spellOf(this.life.seed, month);
+    if (this.spell?.month !== month) this.spell = { month, spell: spellOf(this.life.seed, month) };
+    return this.spell.spell;
+  }
+
+  get sky(): Sky {
+    return skyAt(this.weather(), this.minutes);
+  }
+
+  /** How good a building's spot is, with the reasons. */
+  spot(b: Building): Spot {
+    let s = this.spots.get(b.id);
+    if (!s) this.spots.set(b.id, (s = spotOf(this.world, this.appeal, b.kind, this.world.rectOf(b), b)));
+    return s;
+  }
+
+  private starsOf(b: Building): number {
+    return this.living ? this.spot(b).stars : 0;
+  }
+
+  get beachClosed(): boolean {
+    return this.life.noBeach;
+  }
+
+  get event(): IslandEvent | null {
+    return (this.life.event && eventById(this.life.event)) || null;
+  }
+
+  /** At the start of a month: this month's effects end, and something new may come up. */
+  private stirIsland(): void {
+    if (!this.living) return;
+    this.spots.clear();
+    const l = this.life;
+    if (l.event) this.answerEvent((this.event?.choices.length ?? 1) - 1);
+    l.parties = 0;
+    l.supplies = 1;
+    l.noBeach = false;
+    // Good resorts learn as they go: a little research every month.
+    const r = this.rating;
+    if (this.reviews.length >= 5 && r >= 3.5) this.addResearch(r >= 4.5 ? 4 : 2);
+    const dice = new Rng(l.dice);
+    if (this.day >= 3 && this.day - l.lastEvent >= 2 && dice.next() < 0.55) {
+      let pool = ISLAND_EVENTS.filter((e) => !l.seen.includes(e.id) && (!e.when || e.when(this)));
+      if (!pool.length) {
+        l.seen = [];
+        pool = ISLAND_EVENTS.filter((e) => !e.when || e.when(this));
+      }
+      const e = dice.pick(pool);
+      l.event = e.id;
+      l.lastEvent = this.day;
+      l.seen.push(e.id);
+    }
+    l.dice = dice.state;
+    if (l.event) this.emit({ type: 'islandEvent', event: this.event! });
+  }
+
+  /** Answer the island event with one of its choices. */
+  answerEvent(i: number): { ok: true; outcome: Outcome; won: boolean } | { ok: false; reason: string } {
+    const c = this.event?.choices[i];
+    if (!c) return { ok: false, reason: 'Nothing to answer' };
+    if (c.cost && this.world.money < c.cost) return { ok: false, reason: `Needs ${c.cost} coins` };
+    const l = this.life;
+    const dice = new Rng(l.dice);
+    const won = !c.lose || dice.next() < (c.odds ?? 1);
+    l.dice = dice.state;
+    l.event = null;
+    const o = won ? c.win : c.lose!;
+    const coins = (o.coins ?? 0) - (c.cost ?? 0);
+    if (coins) this.world.earn(coins);
+    if (o.supplies) l.supplies = o.supplies;
+    if (o.noBeach) l.noBeach = true;
+    if (o.research) this.addResearch(o.research);
+    if (o.parties) {
+      const f = this.ferry;
+      if (f.runMonth === this.day && f.runs) f.runs.push({ at: Math.max(this.minutes + 30, f.runs[f.runs.length - 1]?.at ?? 0), parties: o.parties });
+      else l.parties += o.parties;
+    }
+    for (const g of this.guests) {
+      if (g.roomId === null || g.leaving) continue;
+      g.satisfaction = Math.max(0, Math.min(100, g.satisfaction + (o.mood ?? 0)));
+      g.needs.fun = Math.min(100, g.needs.fun + (o.fun ?? 0));
+      if (o.mood && Math.abs(o.mood) >= 6) this.remember(g, null, o.mood, o.mood > 0 ? 'that night was unforgettable' : 'that night was a disaster');
+    }
+    return { ok: true, outcome: o, won };
+  }
+
+  /** Storms loosen roofs and railings, unless there are shutters. */
+  private stormDamage(): void {
+    if (this.weather().sky !== 'storm' || this.upgraded('stormShutters')) return;
+    let n = 0;
+    for (const b of this.world.buildings) {
+      if (b.parentId !== undefined) continue;
+      b.condition = Math.max(0, conditionOf(b) - 8);
+      n++;
+    }
+    if (n) this.emit({ type: 'stormDamage', buildings: n });
   }
 
   private addResearch(points: number): void {
@@ -726,7 +881,13 @@ export class Sim {
       };
     }
     if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, (b.units ?? 1) * 2) };
-    return def;
+    if (!b.modules && !this.living) return def;
+    const seats = (hasModule(b, 'terrace') ? 6 : 0) + (hasModule(b, 'cabanas') ? 6 : 0);
+    const chef = def.need === 'hunger' && this.upgraded('chefSchool') ? 10 : 0;
+    if (!seats && !chef && !b.modules) return def;
+    const bonus = { ...def.bonus };
+    if (hasModule(b, 'stage')) bonus.fun = (bonus.fun ?? 0) + 20;
+    return { ...def, capacity: def.capacity + seats, gain: def.gain + chef + (hasModule(b, 'waterSlide') ? 25 : 0), bonus };
   }
 
   // ---------- the Main Building and automation (Pass 8) ----------
@@ -780,9 +941,11 @@ export class Sim {
   /** Monthly upkeep: per floor for most buildings, per tile for a Main Building, per unit for its wings. */
   upkeepOf(b: Building): number {
     const def = BUILDINGS[b.kind];
-    if (b.kind === 'mainBuilding' && b.size) return b.size.w * b.size.h * floorsOf(b) * 2;
-    if (def.component) return def.upkeep * (b.kind === 'lobbyDesk' ? 1 : (b.units ?? 0));
-    return def.upkeep * floorsOf(b) + (b.elevator ? 20 : 0);
+    const eco = this.upgraded('ecoResort') ? 0.75 : 1;
+    if (b.kind === 'mainBuilding' && b.size) return Math.round(b.size.w * b.size.h * floorsOf(b) * 2 * eco);
+    if (def.component) return Math.round(def.upkeep * (b.kind === 'lobbyDesk' ? 1 : (b.units ?? 0)) * eco);
+    const extras = (b.modules ?? []).reduce((n, m) => n + MODULES[m.kind].upkeep, 0);
+    return Math.round((def.upkeep * floorsOf(b) + (b.elevator ? 20 : 0) + extras) * eco * (hasModule(b, 'solar') ? 0.67 : 1));
   }
 
   /** Floors a room building may have, which research raises. */
@@ -822,6 +985,11 @@ export class Sim {
   roomRate(b: Building): number {
     const tier = this.roomTier(b);
     return roomRateOf(tier, this.roomRates[tier] ?? DEFAULT_PRICE);
+  }
+
+  /** What a night in this very building is worth: a good spot adds to its tier's rate. */
+  nightRate(b: Building): number {
+    return Math.round(this.roomRate(b) * (1 + this.starsOf(b) * 0.1));
   }
 
   setRoomRate(tier: number, step: PriceStep): void {
@@ -877,6 +1045,10 @@ export class Sim {
       m.score = Math.max(0, m.score - 15);
       m.notes.push({ ok: false, text: 'So many stairs!' });
     }
+    const stars = this.starsOf(room);
+    const extra = stars * 3 + (hasModule(room, 'balconies') ? 8 : 0) + (this.upgraded('betterBeds') ? 5 : 0);
+    if (extra) m.score = Math.min(100, m.score + extra);
+    if (stars >= 2) m.notes.push({ ok: true, text: 'What a spot!' });
     return m;
   }
 
@@ -919,6 +1091,11 @@ export class Sim {
     // A calendar night passed: every party in a room pays for it (Pass 6).
     if (dayOfMonth(this.minutes) > dayBefore) this.chargeNight();
 
+    const sky = this.sky;
+    if (sky !== this.lastSky) {
+      this.lastSky = sky;
+      this.emit({ type: 'sky', sky });
+    }
     this.stepFerry(dt);
     this.stepActivities();
     for (const g of this.guests) this.stepGuest(g, dt);
@@ -940,7 +1117,7 @@ export class Sim {
     for (const g of this.guests) {
       const room = g.roomId !== null ? this.building(g.roomId) : undefined;
       if (!room || g.leaving) continue;
-      const paid = Math.min(this.roomRate(room), g.budget);
+      const paid = Math.min(this.nightRate(room), g.budget);
       this.world.earn(paid);
       t.roomIncome += paid;
       const line = this.monthRooms.get(room.id) ?? { buildingId: room.id, name: BUILDINGS[room.kind].name, amount: 0, detail: '' };
@@ -1025,6 +1202,7 @@ export class Sim {
       costs.push({ buildingId: null, name: 'Maintenance', amount: -maint, detail: `${MAINTENANCE_NAMES[this.maintenance].toLowerCase()} effort` });
     }
     this.wearBuildings();
+    this.stormDamage();
     if (t.supplies) costs.push({ buildingId: null, name: 'Supplies', amount: -t.supplies, detail: '30% of food sales' });
     let investorCut = 0;
     if (this.investor) {
@@ -1078,7 +1256,7 @@ export class Sim {
       ratingsBefore: this.ratingsAt(this.day),
       best: this.bestMoment(income),
       worst: this.worstMoment(),
-      nextArrivals: Math.min(arrivalsForDay(this.day + 1, this.rating), this.welcomeCapacity),
+      nextArrivals: Math.min(this.crowdFor(this.day + 1), this.welcomeCapacity),
       researchPoints: t.research,
       offer: null,
     };
@@ -1205,6 +1383,7 @@ export class Sim {
     }
     this.campaign?.onMorning();
     this.emit({ type: 'newDay', day: this.world.day, yesterday });
+    this.stirIsland();
   }
 
   // ---------- activities (Pass 4 step 3) ----------
@@ -1238,7 +1417,9 @@ export class Sim {
     const def = b && activityOf(b.kind);
     if (!b || !def) return 0;
     const q = routeQuality(this.world, this.world.routeOf(hubId), def, this.world.landmarks, this.appeal.at(b.x, b.y));
-    return Math.max(0, q - wearPenalty(conditionOf(b)));
+    const sky = this.sky;
+    const wet = b.kind === 'yogaDeck' ? 0 : sky === 'storm' ? 30 : sky === 'rain' ? 12 : 0;
+    return Math.max(0, q - wearPenalty(conditionOf(b)) - wet);
   }
 
   // ---------- welcome center and beach (Pass 5) ----------
@@ -1255,7 +1436,11 @@ export class Sim {
 
   /** Parties that would come if the Welcome Center could take them all. */
   get demand(): number {
-    return arrivalsForDay(this.day, this.rating);
+    return this.crowdFor(this.day);
+  }
+
+  private crowdFor(month: number): number {
+    return arrivalsForDay(month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
   }
 
   /** Greeting needs the Welcome Center and someone on the morning greeting shift. */
@@ -1552,7 +1737,8 @@ export class Sim {
   private planRuns(): void {
     const f = this.ferry;
     f.runMonth = this.day;
-    const total = Math.max(0, Math.min(arrivalsForDay(this.day, this.rating), this.welcomeCapacity));
+    const total = Math.max(0, Math.min(this.crowdFor(this.day), this.welcomeCapacity)) + this.life.parties;
+    this.life.parties = 0;
     const n = Math.max(1, Math.min(8, Math.ceil(total / 2)));
     const first = FERRY_ARRIVES;
     const last = DAY_END - 150;
@@ -1765,7 +1951,7 @@ export class Sim {
 
   /** Move along waypoints. Returns true on reaching the last one. */
   private walk(g: Guest, dt: number): boolean {
-    let budget = WALK_SPEED * dt;
+    let budget = WALK_SPEED * (this.upgraded('golfCarts') ? 1.4 : 1) * dt;
     while (budget > 0 && g.wp < g.waypoints.length) {
       const t = g.waypoints[g.wp];
       const dx = t.x - g.x;
@@ -1898,7 +2084,9 @@ export class Sim {
   private partyPrice(g: Guest, b: Building, v: Venue): number {
     const each = priceOf(b.kind, v.price);
     const people = this.venueDef(b)?.perChild ? Math.max(1, g.size - 2) : g.size;
-    return each * people;
+    // Bolt-ons: cocktails with the meal, drinks in the pool.
+    if (hasModule(b, 'swimBar')) return 6 * people;
+    return hasModule(b, 'cocktailBar') ? Math.round(each * 1.2) * people : each * people;
   }
 
   private walkAway(g: Guest, b: Building, v: Venue, thought: string, penalty: number): void {
@@ -1921,12 +2109,12 @@ export class Sim {
     g.wallet -= price;
     g.spentToday += price;
     this.today.spending += price;
-    const supplies = Math.round(price * SUPPLIES_SHARE);
+    const supplies = Math.round(price * SUPPLIES_SHARE * (this.upgraded('suppliers') ? 0.75 : 1) * this.life.supplies);
     this.today.supplies += supplies;
     this.world.earn(price - supplies);
     const name = BUILDINGS[b.kind].name;
     const room = g.roomId !== null ? this.building(g.roomId) : undefined;
-    if (room && this.roomDistance(room, `b${b.id}`, this.access(b)) > FAR_TILES)
+    if (room && this.roomDistance(room, `b${b.id}`, this.access(b)) > this.farTiles)
       this.remember(g, b.id, -9, `the walk to the ${name} was endless`);
     else if (v.price <= 1) this.remember(g, b.id, 7, `the ${name} was great value`);
     else this.remember(g, b.id, 4, `we loved the ${name}`);
@@ -1937,6 +2125,8 @@ export class Sim {
     }
     // A bargain pleases; a steep price stings a little even when they pay it.
     let mood = price === 0 || v.price <= 2 ? 3 : -2;
+    mood += this.starsOf(b);
+    if (def.need === 'hunger' && this.upgraded('chefSchool')) mood += 2;
     const type = GUEST_TYPES[g.type];
     if (type.likes.includes(b.kind)) {
       mood += 3;
@@ -2015,6 +2205,7 @@ export class Sim {
     } else if (b && b.id === g.roomId) {
       g.needs.rest = Math.min(100, g.needs.rest + NAP_REST);
       g.needs.comfort = Math.max(g.needs.comfort, this.roomComfort(g));
+      if (hasModule(b, 'roofPool')) g.needs.fun = Math.min(100, g.needs.fun + 30);
     }
     g.insideId = null;
     g.state = 'walking';
@@ -2153,6 +2344,7 @@ export class Sim {
     const room = g.roomId !== null ? this.building(g.roomId) : undefined;
     const from = g.tile;
     const m = g.needs;
+    const sky = this.sky;
 
     for (const b of this.world.buildings) {
       const def = this.venueDef(b);
@@ -2173,7 +2365,9 @@ export class Sim {
       for (const [n, add] of Object.entries(def.bonus ?? {})) u += Math.min(add ?? 0, 100 - m[n as keyof Meters]) * 0.5;
       u *= 1 / (1 + d / (GUEST_TYPES[g.type].walkShy ? 5 : 8));
       // The 12-tile rule is measured from their room's door.
-      if (room && this.roomDistance(room, key, goals) > FAR_TILES) u *= FAR_FACTOR;
+      if (room && this.roomDistance(room, key, goals) > this.farTiles) u *= FAR_FACTOR;
+      if (hasModule(b, 'neonSign')) u *= 1.35;
+      if (this.living) u *= (1 + this.starsOf(b) * 0.08) * skyPull(sky, b.kind) * (this.minutes >= 17 * 60 && LATE.has(b.kind) && this.upgraded('happyHour') ? 1.6 : 1);
       u *= 1 / (1 + v.line.length / 2);
       // Price isn't known until they get there (GDD); only an empty wallet keeps them away.
       if (g.wallet < this.partyPrice(g, b, v)) u = 0;
@@ -2183,26 +2377,31 @@ export class Sim {
     if (room) {
       const deficit = 100 - m.rest + (100 - m.comfort) * 0.5;
       const d = from ? this.paths.distance(`b${room.id}`, this.access(room), from) : 0;
-      out.push({ goal: { kind: 'building', id: room.id, purpose: 'rest' }, utility: (deficit * 0.6) / (1 + d / 10) });
+      out.push({ goal: { kind: 'building', id: room.id, purpose: 'rest' }, utility: ((deficit * 0.6) / (1 + d / 10)) * (sky === 'rain' || sky === 'storm' ? 1.4 : 1) });
     }
 
     // The beach (Pass 5): fun and comfort, if a path reaches it.
-    if (from) {
+    if (from && !this.life.noBeach) {
       const entrances = this.world.beachEntrances();
       if (entrances.length) {
         const d = this.paths.distance('beach', entrances, from);
         if (d < UNREACHABLE) {
           const q = this.beachQuality();
           const u = ((100 - m.fun) * 0.35 + (100 - m.comfort) * 0.15 + 6) * (0.6 + q / 200);
-          out.push({ goal: { kind: 'beach' }, utility: u / (1 + d / 8) });
+          out.push({ goal: { kind: 'beach' }, utility: (u / (1 + d / 8)) * skyPull(sky, 'beach') });
         }
       }
     }
 
     const tiles = this.world.pathTiles();
     // A stroll is the free fallback for fun: always possible, but less fun than a venue.
-    out.push({ goal: { kind: 'tile', tile: this.rng.pick(tiles) }, utility: (100 - m.fun) * 0.2 + 4 });
+    out.push({ goal: { kind: 'tile', tile: this.rng.pick(tiles) }, utility: ((100 - m.fun) * 0.2 + 4) * skyPull(sky, 'stroll') });
     return out;
+  }
+
+  /** Tiles guests will happily walk from their room. */
+  private get farTiles(): number {
+    return this.upgraded('golfCarts') ? FAR_TILES * 1.5 : FAR_TILES;
   }
 
   private roomDistance(room: Building, key: string, goals: Tile[]): number {
@@ -2376,6 +2575,7 @@ export class Sim {
       ferry: { ...this.ferry },
       guests: this.guests.filter((g) => g.state !== 'gone').map((g) => structuredClone(g)),
       today: { ...this.today },
+      ...(this.living ? { living: structuredClone(this.life) } : {}),
     };
   }
 
@@ -2415,6 +2615,10 @@ export class Sim {
     this.ferry = { ...s.ferry };
     this.guests = s.guests.map((g) => structuredClone(g));
     this.today = { ...s.today };
+    this.life = s.living ? structuredClone(s.living) : freshLiving((s.rng ^ 0x2f6b) | 0);
+    this.spell = null;
+    this.spots.clear();
+    this.lastSky = this.sky;
     // A snapshot is consistent with the world saved beside it, so routes stay valid.
     this.stale = false;
   }

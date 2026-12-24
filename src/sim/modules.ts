@@ -53,8 +53,8 @@ const ROOFED = new Set<BuildingKind>(['pool', 'marina', 'helipad', 'yogaDeck', '
 
 export const MODULES: Record<ModuleKind, ModuleDef> = {
   balconies: { kind: 'balconies', name: 'Balconies', blurb: 'Guests like their room more', cost: 700, upkeep: 4, place: 'front', depth: 0, fits: isRoom },
-  garden: { kind: 'garden', name: 'Private garden', blurb: 'Prettier rooms, calmer guests', cost: 500, upkeep: 6, place: 'ground', depth: 1, fits: isRoom },
-  roofPool: { kind: 'roofPool', name: 'Rooftop pool', blurb: 'Guests have fun without leaving', cost: 3200, upkeep: 25, place: 'roof', depth: 0, fits: isRoom, topic: 'landscaping' },
+  garden: { kind: 'garden', name: 'Private garden', blurb: 'A better spot, and it keeps noise out', cost: 500, upkeep: 6, place: 'ground', depth: 1, fits: isRoom },
+  roofPool: { kind: 'roofPool', name: 'Rooftop pool', blurb: 'Guests have fun without leaving', cost: 3200, upkeep: 25, place: 'roof', depth: 0, fits: isRoom, topic: 'rooftops' },
   solar: {
     kind: 'solar',
     name: 'Solar panels',
@@ -68,9 +68,9 @@ export const MODULES: Record<ModuleKind, ModuleDef> = {
   },
   terrace: { kind: 'terrace', name: 'Terrace', blurb: '6 more seats outside', cost: 900, upkeep: 8, place: 'ground', depth: 1.4, fits: isFood },
   stage: { kind: 'stage', name: 'Live music', blurb: 'Meals are fun too, but noisy', cost: 1400, upkeep: 20, place: 'ground', depth: 1.4, fits: isFood },
-  cocktailBar: { kind: 'cocktailBar', name: 'Cocktail corner', blurb: 'Guests spend 20% more', cost: 1600, upkeep: 14, place: 'ground', depth: 1, fits: isFood },
+  cocktailBar: { kind: 'cocktailBar', name: 'Cocktail corner', blurb: 'Earns 20% more from each meal', cost: 1600, upkeep: 14, place: 'ground', depth: 1, fits: isFood },
   waterSlide: { kind: 'waterSlide', name: 'Water slide', blurb: 'Far more fun', cost: 2600, upkeep: 18, place: 'ground', depth: 1.6, fits: (k) => k === 'pool' },
-  swimBar: { kind: 'swimBar', name: 'Swim-up bar', blurb: 'Swimmers buy drinks', cost: 1800, upkeep: 16, place: 'ground', depth: 1, fits: (k) => k === 'pool' },
+  swimBar: { kind: 'swimBar', name: 'Swim-up bar', blurb: 'Swimmers buy drinks: the pool earns', cost: 1800, upkeep: 16, place: 'ground', depth: 1, fits: (k) => k === 'pool' },
   cabanas: { kind: 'cabanas', name: 'Cabanas', blurb: '6 more guests at once', cost: 1100, upkeep: 8, place: 'ground', depth: 1.4, fits: (k) => k === 'pool' || k === 'spa' || k === 'beachClub' },
   neonSign: {
     kind: 'neonSign',

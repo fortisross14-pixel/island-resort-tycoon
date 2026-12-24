@@ -76,6 +76,16 @@ describe('balance (GDD targets)', () => {
       }
   }, 30000);
 
+  it('weather, spots and events keep the beginner medals in reach (Pass 9)', () => {
+    for (const id of ['openForBusiness', 'islandKitchen']) {
+      const def = SCENARIOS.find((s) => s.id === id)!;
+      const { log } = runPlaytest({ strategy: 'bot', days: def.days, seed: 1, mission: id, living: true });
+      expect(monthOf(log, BRONZE), `${id} bronze`).toBeLessThanOrEqual(10);
+      expect(monthOf(log, SILVER), `${id} silver`).toBeLessThanOrEqual(15);
+      expect(monthOf(log, ['gold']), `${id} gold`).toBe(Infinity);
+    }
+  }, 30000);
+
   it('intermediate missions: no gold without real effort, and activity missions need activities', () => {
     for (const id of ['lagoonDays', 'familyCove', 'hideaway', 'longBeach', 'sunAndSea']) {
       const log = missionRun(id, 1);

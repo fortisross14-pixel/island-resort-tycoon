@@ -26,6 +26,8 @@ export interface ResearchNode {
   tier: number;
   cost: number;
   unlocks: BuildingKind[];
+  /** Topics that must be researched first (Pass 9), on top of the tier rule. */
+  needs?: string[];
   /** Star rating needed before it can be researched. */
   minStars?: number;
   blurb: string;
@@ -60,6 +62,18 @@ export const NODES: ResearchNode[] = [
   { id: 'marina', name: 'Marina', branch: 'leisure', tier: 4, cost: 120, unlocks: ['marina'], minStars: 4, blurb: 'Yacht trips' },
   { id: 'nightclub', name: 'Nightclub', branch: 'leisure', tier: 3, cost: 100, unlocks: ['nightclub'], minStars: 3, blurb: 'Party groups love it; neighbours don’t' },
   { id: 'diveShop', name: 'Dive Shop', branch: 'operations', tier: 2, cost: 55, unlocks: ['diveShop'], minStars: 3, blurb: 'Dive trips from the shore' },
+  // Upgrades (Pass 9): they make the whole resort better instead of unlocking a building.
+  { id: 'betterBeds', name: 'Better Beds', branch: 'hospitality', tier: 1, cost: 16, unlocks: [], blurb: 'Every room match +5' },
+  { id: 'suppliers', name: 'Bulk Suppliers', branch: 'dining', tier: 1, cost: 16, unlocks: [], blurb: 'Supplies cost a quarter less' },
+  { id: 'brochures', name: 'Travel Brochures', branch: 'operations', tier: 1, cost: 18, unlocks: [], blurb: '1 more party every month' },
+  { id: 'rooftops', name: 'Rooftop Pools', branch: 'hospitality', tier: 2, cost: 35, unlocks: [], needs: ['pool'], blurb: 'A pool on top of your rooms (bolt-on)' },
+  { id: 'solarPower', name: 'Solar Power', branch: 'operations', tier: 2, cost: 30, unlocks: [], blurb: 'Solar panels cut upkeep by a third (bolt-on)' },
+  { id: 'stormShutters', name: 'Storm Shutters', branch: 'operations', tier: 2, cost: 25, unlocks: [], blurb: 'Storms do no damage' },
+  { id: 'happyHour', name: 'Happy Hour', branch: 'dining', tier: 2, cost: 30, unlocks: [], needs: ['beachBar'], blurb: 'Bars and clubs fill up after 17:00' },
+  { id: 'golfCarts', name: 'Golf Carts', branch: 'operations', tier: 2, cost: 45, unlocks: [], needs: ['frontDesk'], blurb: 'Guests cross the island 40% faster' },
+  { id: 'loyalty', name: 'Loyalty Card', branch: 'hospitality', tier: 3, cost: 70, unlocks: [], needs: ['betterBeds', 'brochures'], blurb: '3 more parties every month' },
+  { id: 'chefSchool', name: 'Chef School', branch: 'dining', tier: 3, cost: 60, unlocks: [], needs: ['suppliers', 'restaurants'], blurb: 'Every meal is more filling and better liked' },
+  { id: 'ecoResort', name: 'Eco Resort', branch: 'operations', tier: 4, cost: 100, unlocks: [], needs: ['solarPower', 'stormShutters'], blurb: 'All upkeep a quarter less' },
 ];
 
 /** Nodes of the tier below needed before a node of tier ≥ 2. */
@@ -91,6 +105,8 @@ export class Research {
       const below = NODES.filter((n) => n.tier === node.tier - 1 && this.done.has(n.id)).length;
       if (below < GATE_COUNT) return { state: 'locked', reason: `Needs ${GATE_COUNT} tier ${node.tier - 1} topics (${below}/${GATE_COUNT})` };
     }
+    const first = (node.needs ?? []).filter((id) => !this.done.has(id));
+    if (first.length) return { state: 'locked', reason: `Research ${first.map((id) => NODES.find((n) => n.id === id)!.name).join(' and ')} first` };
     if (node.minStars && stars < node.minStars) return { state: 'locked', reason: `Needs a ★${node.minStars} rating` };
     if (this.points < node.cost) return { state: 'locked', reason: `Needs ${node.cost} points` };
     return { state: 'available' };
