@@ -72,6 +72,8 @@ export const VENUES: Partial<Record<BuildingKind, VenueDef>> = {
   // Pass 8: the Main Building's wings (capacity and gain follow the floor plan, Sim.venueDef).
   buffetHall: { need: 'hunger', gain: 60, capacity: 4, service: 6, lineMax: 6, basePrice: 22, bonus: { comfort: 5 } },
   restrooms: { need: 'comfort', gain: 20, capacity: 2, service: 2, lineMax: 3, basePrice: 0 },
+  lobbyBar: { need: 'fun', gain: 40, capacity: 4, service: 4, lineMax: 5, basePrice: 13, bonus: { hunger: 5, comfort: 5 } },
+  hotelLounge: { need: 'comfort', gain: 30, capacity: 3, service: 6, lineMax: 2, basePrice: 0, bonus: { rest: 10 } },
   // Tier 2 (Pass 1)
   italianRestaurant: RESTAURANT,
   seafoodRestaurant: RESTAURANT,

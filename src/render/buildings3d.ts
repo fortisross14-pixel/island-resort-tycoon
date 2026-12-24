@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BuildingKind } from '../sim/buildings';
-import { Kit, PALETTE as P, cached, type Face } from './kit';
-import { summarise, type Interior } from '../sim/mainBuilding';
+import { Kit, PALETTE as P, cached, mat, type Face } from './kit';
+import { doorColumn, summarise, type Interior } from '../sim/mainBuilding';
 
 /**
  * Building models (Pass 6), composed from the kit so the resort shares one Caribbean look:
@@ -889,6 +889,29 @@ function beachClub(): THREE.Group {
 
 // ---------- the Main Building (Pass 8) ----------
 
+/** Pitched roofs along all four sides of a rectangle, open in the middle. */
+function ringRoof(k: Kit, w: number, d: number, run: number, rise: number, y: number): void {
+  const ring = (inset: number, h: number): Array<[number, number, number]> => {
+    const [x, z] = [w / 2 - inset, d / 2 - inset];
+    return [[-x, h, z], [x, h, z], [x, h, -z], [-x, h, -z]];
+  };
+  const rings = [ring(0, 0), ring(run / 2, rise), ring(run, 0.02)];
+  const pos: number[] = [];
+  for (let r = 0; r < 2; r++)
+    for (let i = 0; i < 4; i++) {
+      const [a, b, c, e] = [rings[r][i], rings[r][(i + 1) % 4], rings[r + 1][(i + 1) % 4], rings[r + 1][i]];
+      pos.push(...a, ...b, ...c, ...a, ...c, ...e);
+    }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat('#d98463', 'tiles'));
+  m.position.y = y;
+  m.castShadow = m.receiveShadow = true;
+  k.g.add(m);
+}
+
 /**
  * A Main Building from its drawn walls and floor plan: a tall lobby with big windows, a storey
  * per floor of rooms with balconies, and a roof to suit its size. The entrance (the door cell)
@@ -896,7 +919,8 @@ function beachClub(): THREE.Group {
  */
 export function mainBuildingModel(w: number, h: number, int: Interior): THREE.Group {
   const k = new Kit();
-  const s = summarise(int);
+  const s = summarise(int, w, h);
+  const door = doorColumn(int, w);
   const W = w - 0.14;
   const D = h - 0.14;
   const lobby = STOREY * 1.25;
@@ -907,7 +931,7 @@ export function mainBuildingModel(w: number, h: number, int: Interior): THREE.Gr
   const glass = cached({ color: P.window });
   for (let i = 0; i < w; i++) {
     const x = -W / 2 + i + 0.5 - 0.07 * (i === 0 ? -1 : i === w - 1 ? 1 : 0);
-    if (i === Math.floor(w / 2)) continue;
+    if (i === door) continue;
     k.box(0.7, lobby * 0.62, 0.02, glass, x, FOOT + 0.1, front + 0.005);
     k.box(0.04, lobby * 0.62, 0.03, P.white, x - 0.35, FOOT + 0.1, front + 0.01);
   }
@@ -916,13 +940,18 @@ export function mainBuildingModel(w: number, h: number, int: Interior): THREE.Gr
     k.window(W / 2, FOOT + lobby * 0.5, -D / 2 + j + 0.5, 'right', 0.3, 0.26, P.roofTeal);
   }
   // The entrance: double doors under a canopy, a sign above.
-  const dx = -W / 2 + Math.floor(w / 2) + 0.5;
+  const dx = -W / 2 + door + 0.5;
   k.door(dx - 0.13, FOOT, front, 'front', '#3fa7a0', 0.24, 0.46);
   k.door(dx + 0.13, FOOT, front, 'front', '#3fa7a0', 0.24, 0.46);
   k.box(0.95, 0.05, 0.5, P.roofTeal, dx, FOOT + 0.56, front + 0.25);
   for (const sx of [-0.42, 0.42]) k.cyl(0.025, 0.025, 0.56, P.white, dx + sx, FOOT, front + 0.46, 6);
   k.sign(Math.min(1.4, W * 0.4), 0.16, dx, FOOT + lobby + 0.02, front + 0.03, '#2e86c1', P.white);
-  if (s.buffet) k.awning(Math.min(2.4, W * 0.45), 0.32, FOOT + lobby * 0.78, front, ['#e0704f', P.white], -W / 4, 8);
+  // Somewhere to eat or drink: a striped awning on the longer side of the entrance.
+  if (s.venues) {
+    const right = door < w / 2;
+    const span = Math.min(2.4, (right ? W / 2 - dx : dx + W / 2) - 0.7);
+    if (span > 0.8) k.awning(span, 0.32, FOOT + lobby * 0.78, front, ['#e0704f', P.white], right ? (dx + 0.6 + W / 2) / 2 : (dx - 0.6 - W / 2) / 2, 8);
+  }
   if (s.reception) for (const sx of [-0.7, 0.7]) k.flag(dx + sx, front + 0.6, 1.1, sx < 0 ? '#3fa7a0' : '#e0704f');
   // Floors of rooms, each with windows all round and a balcony along the front.
   let top = FOOT + lobby;
@@ -937,15 +966,39 @@ export function mainBuildingModel(w: number, h: number, int: Interior): THREE.Gr
     k.railing(-W / 2 + 0.1, front + 0.22, W / 2 - 0.1, front + 0.22, top + 0.04, P.white, 0.13);
     top += STOREY;
   }
-  // The roof: a hip roof on a small building, a flat roof with a terrace on a big one.
-  if (w * h <= 16) k.hip(W + 0.3, D + 0.3, Math.min(0.8, 0.25 * Math.min(w, h)), P.roof, 0, top + 0.03, 0);
+  // The roof: one hip roof on a narrow building; on a big one, tiled roofs all round a sun
+  // terrace with a pool. A gable over the entrance marks the way in.
+  const short = Math.min(w, h);
+  if (short < 6) k.hip(W + 0.4, D + 0.4, 0.22 * short, P.roof, 0, top + 0.03, 0);
   else {
-    k.flatRoof(W + 0.08, D + 0.08, '#d8cdb8', 0, top, 0, P.white);
-    k.cyl(0.18, 0.18, 0.32, P.metal, W / 2 - 0.5, top + 0.06, -D / 2 + 0.5, 10);
-    k.box(0.5, 0.25, 0.5, '#cfd6dc', -W / 2 + 0.6, top + 0.06, -D / 2 + 0.6);
-    for (let i = 0; i < Math.min(4, w - 2); i++) k.plant(-W / 2 + 1 + i * 0.9, front - 0.3, top + 0.06, i % 2 ? '#ff5fa2' : null);
-    k.parasol(0.4, 0, top + 0.06, P.roofSun, 0.3, 0.55);
+    const run = Math.min(2.1, short * 0.24);
+    const rise = run * 0.34;
+    ringRoof(k, W + 0.4, D + 0.4, run, rise, top + 0.03);
+    k.box(W + 0.4, 0.06, D + 0.4, P.white, 0, top - 0.02, 0);
+    const tw = W + 0.4 - run * 2;
+    const td = D + 0.4 - run * 2;
+    const y = top + 0.05;
+    k.deck(tw, td, y, 0, 0, P.woodLight);
+    const pw = Math.min(5, tw * 0.5);
+    const pd = Math.min(2.4, td * 0.45);
+    k.box(pw + 0.24, 0.1, pd + 0.24, P.white, 0, y, -td * 0.12);
+    k.box(pw, 0.02, pd, P.water, 0, y + 0.1, -td * 0.12);
+    const n = Math.max(2, Math.floor(tw / 1.1));
+    for (let i = 0; i < n; i++) {
+      const x = -tw / 2 + (tw * (i + 0.5)) / n;
+      if (i % 3 === 1) k.parasol(x, td / 2 - 0.45, y + 0.02, [P.roofSun, P.roofTeal, '#ff7f6b'][i % 3 === 1 ? Math.floor(i / 3) % 3 : 0], 0.42, 0.6);
+      else k.lounger(x, td / 2 - 0.45, y + 0.02);
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.plant(sx * (tw / 2 - 0.25), sz * (td / 2 - 0.2), y, sx * sz > 0 ? '#ff5fa2' : '#ffd23d');
   }
+  if (w >= 6) {
+    const gx = Math.max(-W / 2 + 1.1, Math.min(W / 2 - 1.1, dx));
+    k.walls(1.9, top - FOOT + 0.12, 0.3, '#fff4e2', gx, FOOT, front - 0.1);
+    k.gable(2.1, 0.9, 0.62, P.roof, gx, top + 0.12, front - 0.25, true);
+    for (let f = 1; f < s.floors; f++) k.window(gx, FOOT + lobby + (f - 1) * STOREY + STOREY * 0.5, front + 0.05, 'front', 0.6, 0.34, P.roofTeal);
+  }
+  // Pilasters break up a long front.
+  for (let x = 3; x < w - 1; x += 3) if (Math.abs(x - 0.5 - door) > 1.4) k.box(0.12, top - FOOT, 0.06, P.white, -W / 2 + x, FOOT, front + 0.02);
   k.palm(-W / 2 - 0.05, front + 0.05, 1.1, 0.25);
   k.palm(W / 2 + 0.05, front + 0.05, 1.0, -0.25);
   return k.g;

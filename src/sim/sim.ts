@@ -1,5 +1,5 @@
 import { dateText, dayOfMonth, duration } from './calendar';
-import { summarise, type Interior } from './mainBuilding';
+import { HOTEL_KINDS, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
 import { BUILDINGS } from './buildings';
 import { AUTO_PENALTY, accessOf, matchScore, roomTier, type Match, type Wish } from './match';
 import {
@@ -857,32 +857,32 @@ export class Sim {
 
   /** Rooms in a room building: two per floor. */
   capacity(b: Building): number {
-    if (b.kind === 'hotelRooms') return b.units ?? 0;
+    if (HOTEL_KINDS.includes(b.kind)) return b.units ?? 0;
     return this.isRoom(b) ? ROOMS_PER_FLOOR * floorsOf(b) : 0;
   }
 
   /**
-   * A venue's rules (Pass 8): the catalogue's, except a Main Building's buffet (seats from its
-   * tables, better with drinks and desserts) and restrooms (two guests a tile).
+   * A venue's rules: the catalogue's, except in a Main Building, where seats and quality come
+   * from how you laid the room out.
    */
   venueDef(b: Building): VenueDef | undefined {
     const def = VENUES[b.kind];
     if (!def) return undefined;
-    if (b.kind === 'buffetHall') {
-      const parent = b.parentId !== undefined ? this.building(b.parentId) : undefined;
-      const s = parent?.interior ? summarise(parent.interior) : null;
-      const q = s?.quality ?? 1;
-      const stations = s ? s.food + s.drink + s.dessert : 1;
+    if (b.parentId !== undefined) {
+      const units = b.units ?? 1;
+      if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, units * 2) };
+      // Pass 10: seats and quality come from the room you furnished.
+      const q = b.quality ?? 1;
+      const chef = def.need === 'hunger' && this.upgraded('chefSchool') ? 10 : 0;
       return {
         ...def,
-        capacity: Math.max(4, b.units ?? 4),
-        // More stations and more kinds of food: a better meal, and less waiting.
-        gain: def.gain + Math.round(q * 6),
-        service: Math.max(3, def.service - (stations - 1) * 0.5),
-        bonus: (s && s.drink > 0 ? { comfort: 4 + Math.round(q * 3), fun: 6 + 2 * s.drink } : { comfort: 4 + Math.round(q * 3) }) as Partial<Meters>,
+        capacity: units,
+        gain: Math.round(def.gain * (0.75 + q * 0.1)) + chef,
+        service: Math.max(3, def.service * (1.1 - q * 0.06)),
+        lineMax: Math.max(def.lineMax, Math.round(units / 3)),
+        bonus: { ...def.bonus, comfort: (def.bonus?.comfort ?? 0) + Math.round(q * 2.5) },
       };
     }
-    if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, (b.units ?? 1) * 2) };
     if (!b.modules && !this.living) return def;
     const seats = (hasModule(b, 'terrace') ? 6 : 0) + (hasModule(b, 'cabanas') ? 6 : 0);
     const chef = def.need === 'hunger' && this.upgraded('chefSchool') ? 10 : 0;
@@ -894,13 +894,60 @@ export class Sim {
 
   // ---------- the Main Building and automation (Pass 8) ----------
 
-  /** Change a Main Building's floor plan; rooms guests are staying in can't be taken out. */
-  editInterior(id: number, next: Interior): { ok: true; cost: number } | { ok: false; reason: string } {
-    const r = this.world.setInterior(id, next, (wing, units) =>
-      wing.kind === 'hotelRooms' && units < this.occupancy(wing.id) ? 'Guests are staying in those rooms' : null,
-    );
+  /** Research a floor plan may use (everything in the sandbox). */
+  hasTopic(id: string): boolean {
+    return !this.progression || this.research.done.has(id);
+  }
+
+  /**
+   * Change a Main Building's floor plan. Guests keep a bed as long as there are enough: when
+   * their room is rebuilt they move to another, but beds in use can't all be taken away.
+   */
+  editInterior(id: number, next: Interior, exact?: number): { ok: true; cost: number } | { ok: false; reason: string } {
+    const b = this.building(id);
+    if (!b?.size || !b.interior) return { ok: false, reason: 'No Main Building there' };
+    const locked = topicsAdded(b.interior, next).find((t) => !this.hasTopic(t));
+    if (locked && exact === undefined) return { ok: false, reason: `Research ${NODES.find((n) => n.id === locked)?.name ?? locked} first` };
+    const valid = validInterior(b.size.w, b.size.h, next);
+    if (!valid.ok) return valid;
+    if (summarise(next, b.size.w, b.size.h).rooms < this.mainGuests(id).length) return { ok: false, reason: 'Guests are staying in those rooms' };
+    return this.rehouse(id, () => this.world.setInterior(id, next, exact));
+  }
+
+  /** Push a side of the Main Building out or in. */
+  resizeMain(id: number, side: Side, by: 1 | -1): { ok: true; cost: number } | { ok: false; reason: string } {
+    return this.rehouse(id, () => this.world.resizeMain(id, side, by));
+  }
+
+  /** Parties staying in the Main Building. */
+  private mainGuests(id: number): Guest[] {
+    const hotel = new Set(this.world.wingsOf(id).filter((w) => HOTEL_KINDS.includes(w.kind)).map((w) => w.id));
+    return this.guests.filter((g) => g.roomId !== null && hotel.has(g.roomId));
+  }
+
+  /** Change the building, then move anyone whose class of room shrank to a free one. */
+  private rehouse(id: number, change: () => Result & { cost?: number }): { ok: true; cost: number } | { ok: false; reason: string } {
+    const guests = this.mainGuests(id);
+    const r = change();
     if (!r.ok) return r;
     this.stale = true;
+    const wings = this.world.wingsOf(id).filter((w) => HOTEL_KINDS.includes(w.kind));
+    const free = new Map(wings.map((w) => [w.id, w.units ?? 0]));
+    const move: Guest[] = [];
+    for (const g of guests) {
+      const n = free.get(g.roomId!) ?? 0;
+      if (n > 0) free.set(g.roomId!, n - 1);
+      else move.push(g);
+    }
+    for (const g of move) {
+      const to = [...wings].sort((a, b) => BUILDINGS[b.kind].quality - BUILDINGS[a.kind].quality).find((w) => free.get(w.id)! > 0);
+      if (!to) break;
+      free.set(to.id, free.get(to.id)! - 1);
+      const from = g.roomId;
+      if (g.insideId === from) g.insideId = to.id;
+      if (g.goal?.kind === 'building' && g.goal.id === from) g.goal = { ...g.goal, id: to.id };
+      g.roomId = to.id;
+    }
     return { ok: true, cost: r.cost ?? 0 };
   }
 
@@ -946,6 +993,8 @@ export class Sim {
     const eco = this.upgraded('ecoResort') ? 0.75 : 1;
     if (b.kind === 'mainBuilding' && b.size) return Math.round(b.size.w * b.size.h * floorsOf(b) * 2 * eco);
     if (def.component) return Math.round(def.upkeep * (b.kind === 'lobbyDesk' ? 1 : (b.units ?? 0)) * eco);
+    // A restaurant or gym inside costs what its share of a whole one would.
+    if (b.parentId !== undefined) return Math.round(((def.upkeep * (b.units ?? 1)) / (VENUES[b.kind]?.capacity ?? 1)) * eco);
     const extras = (b.modules ?? []).reduce((n, m) => n + MODULES[m.kind].upkeep, 0);
     return Math.round((def.upkeep * floorsOf(b) + (b.elevator ? 20 : 0) + extras) * eco * (hasModule(b, 'solar') ? 0.67 : 1));
   }
@@ -1299,7 +1348,7 @@ export class Sim {
     const k = MAINTENANCE_WEAR[this.maintenance] * (1 + (1 - this.maintenanceCoverage) * 1.5);
     for (const b of this.world.buildings) {
       const def = BUILDINGS[b.kind];
-      if (def.component) continue; // a wing wears with its Main Building (below)
+      if (b.parentId !== undefined) continue; // a wing wears with its Main Building (below)
       let use = 0;
       if (def.family === 'rooms') use = this.capacity(b) ? this.occupancy(b.id) / this.capacity(b) : 0;
       else if (this.venues[b.id]) use = Math.min(1, this.venues[b.id].visitsToday / 40);

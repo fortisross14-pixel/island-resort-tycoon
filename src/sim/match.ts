@@ -76,6 +76,8 @@ function isQuiet(world: World, room: Building): boolean {
   if (hasModule(room, 'garden')) return true;
   const tiles = world.tilesOf(room);
   for (const b of world.buildings) {
+    // Inside the Main Building, noise is a matter of who shares a wall (mainBuilding.ts).
+    if (b.parentId !== undefined) continue;
     if (!BUILDINGS[b.kind].noisy && !hasModule(b, 'stage')) continue;
     for (const f of world.tilesOf(b))
       for (const t of tiles) if (Math.max(Math.abs(f.x - t.x), Math.abs(f.y - t.y)) <= NOISE_RADIUS) return false;
@@ -88,13 +90,13 @@ export function wishMet(paths: PathGraph, world: World, room: Building, wish: Wi
     case 'snacks':
       return nearKind(paths, world, room, 'snackBar');
     case 'buffet':
-      return nearKind(paths, world, room, 'buffet');
+      return nearKind(paths, world, room, 'buffet') || nearKind(paths, world, room, 'buffetHall');
     case 'quiet':
       return isQuiet(world, room);
     case 'pool':
       return nearKind(paths, world, room, 'pool');
     case 'bar':
-      return nearKind(paths, world, room, 'beachBar');
+      return nearKind(paths, world, room, 'beachBar') || nearKind(paths, world, room, 'lobbyBar');
     case 'kidsClub':
       return nearKind(paths, world, room, 'kidsClub');
     case 'spa':

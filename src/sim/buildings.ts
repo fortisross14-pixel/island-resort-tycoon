@@ -48,6 +48,11 @@ export type BuildingKind =
   // Pass 8: the Main Building you draw, and the wings its floor plan creates.
   | 'mainBuilding'
   | 'hotelRooms'
+  | 'hotelComfort'
+  | 'hotelSuperior'
+  | 'hotelSuite'
+  | 'lobbyBar'
+  | 'hotelLounge'
   | 'lobbyDesk'
   | 'buffetHall'
   | 'restrooms'
@@ -152,6 +157,11 @@ export function ratingOf(kind: BuildingKind): RatingCategory {
 function decor(kind: BuildingKind, name: string, cost: number, quality: Quality, blurb: string, def: DecorDef): BuildingDef {
   // Beach decor (umbrellas, loungers, surfboards) stands on the beach area (Pass 5).
   return { kind, name, family: 'decor', w: 1, h: 1, cost, upkeep: Math.max(1, Math.round(cost * 0.01)), blurb, quality, unlock: 0, decor: def, ...(def.sand ? { zone: 'beach' as const } : {}) };
+}
+
+/** A room type inside a Main Building (Pass 10); upkeep is per unit. */
+function wing(kind: BuildingKind, name: string, family: BuildingFamily, upkeep: number, quality: Quality, blurb: string): BuildingDef {
+  return { kind, name, family, w: 1, h: 1, cost: 0, upkeep, blurb, quality, unlock: 0, component: true, auto: true };
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -608,14 +618,14 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     h: 3,
     cost: 0, // priced by its walls and floor plan (mainBuilding.ts)
     upkeep: 0, // per tile, see Sim.upkeepOf
-    blurb: 'Draw its walls · rooms, buffet, reception inside',
+    blurb: 'Draw the walls, then every room inside',
     quality: 2,
     unlock: 0,
     drawn: true,
   },
   hotelRooms: {
     kind: 'hotelRooms',
-    name: 'Hotel Rooms',
+    name: 'Simple Rooms',
     family: 'rooms',
     w: 1,
     h: 1,
@@ -627,6 +637,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     component: true,
     auto: true,
   },
+  hotelComfort: wing('hotelComfort', 'Comfort Rooms', 'rooms', 7, 2, 'Bedrooms with their own bathroom'),
+  hotelSuperior: wing('hotelSuperior', 'Superior Rooms', 'rooms', 12, 3, 'Big, well-furnished bedrooms'),
+  hotelSuite: wing('hotelSuite', 'Hotel Suites', 'rooms', 20, 4, 'The best bedrooms in the building'),
+  lobbyBar: wing('lobbyBar', 'Hotel Bar', 'fun', 4, 2, 'Drinks indoors, whatever the weather'),
+  hotelLounge: wing('hotelLounge', 'Lounge', 'fun', 2, 2, 'Sofas out of the sun and rain'),
   lobbyDesk: {
     kind: 'lobbyDesk',
     name: 'Reception',

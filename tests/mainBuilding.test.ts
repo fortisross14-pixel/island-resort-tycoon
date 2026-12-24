@@ -1,18 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { islandLayout } from '../src/sim/islands';
 import {
-  BUFFET_TILE,
+  DOOR_COST,
   FLOOR_TILE,
-  PIECES,
+  ITEMS,
   SHELL_TILE,
-  addPiece,
-  paintBuffet,
-  pieceAt,
-  placeProblem,
-  removePiece,
+  WALL_COST,
+  addFloor,
+  addItem,
+  drawRoom,
+  editCost,
+  edgeH,
+  edgeV,
+  emptyInterior,
+  furnish,
+  itemProblem,
+  moveStairs,
+  normaliseInterior,
+  removeItem,
+  resizeInterior,
+  roomAt,
+  roomsOf,
+  setUse,
+  setWalls,
   summarise,
+  toggleDoor,
+  validInterior,
+  wallRun,
   type Interior,
-  type Piece,
 } from '../src/sim/mainBuilding';
 import { AUTO_ASSIGN_GUESTS, SECONDS_PER_GAME_HOUR, Sim, TICK } from '../src/sim/sim';
 import { World } from '../src/sim/world';
@@ -23,132 +38,217 @@ function runHours(sim: Sim, hours: number): void {
   for (let i = 0; i < ticks; i++) sim.step();
 }
 
-/** A 16-tile prototype island with a spine from the dock and a 5×4 Main Building beside it. */
+const W = 7;
+const H = 6;
+const cell = (x: number, y: number) => y * W + x;
+const all = () => true;
+const none = () => false;
+
+/** A 16-tile prototype island with a spine from the dock and a 7×6 Main Building beside it. */
 function withMain(money = 200000) {
   const w = new World(16, money);
   const d = w.dock;
   for (let y = d.y - 1; y >= 0; y--) w.placePath(d.x, y);
-  const r = w.placeMain(d.x + 1, 2, d.x + 5, 5);
-  expect(r.ok).toBe(true);
+  const r = w.placeMain(d.x + 1, 1, d.x + W, H);
+  expect(r).toMatchObject({ ok: true });
   return { w, main: r.building! };
 }
 
-const W = 5;
-const H = 4;
-const cell = (x: number, y: number) => y * W + x;
-const piece = (kind: Piece['kind'], floor: number, x: number, y: number, rot: 0 | 1 = 0): Piece => ({ kind, floor, x, y, rot });
+/** A furnished room drawn corner to corner. */
+function fitted(p: Interior, f: number, x0: number, y0: number, x1: number, y1: number, use: Parameters<typeof drawRoom>[8], has = all): Interior {
+  return furnish(drawRoom(p, W, H, f, x0, y0, x1, y1, use), W, H, f, cell(x0, y0), has);
+}
 
-/**
- * Guest Services across the back, a buffet at the front (four tables, three kinds of station);
- * upstairs, two hotel rooms and restrooms.
- */
+/** Ground floor: a front desk, a buffet and restrooms; upstairs, two bedrooms. */
 function fullPlan(): Interior {
-  let p: Interior = { buffet: [], pieces: [] };
-  p = addPiece(p, piece('service', 0, 1, 0));
-  p = paintBuffet(p, W, H, [cell(0, 2), cell(1, 2), cell(3, 2), cell(4, 2), cell(0, 3), cell(1, 3), cell(3, 3), cell(4, 3)], true);
-  for (const [x, y] of [
-    [0, 2],
-    [1, 2],
-    [0, 3],
-    [1, 3],
-  ])
-    p = addPiece(p, piece('table', 0, x, y));
-  p = addPiece(p, piece('food', 0, 3, 2));
-  p = addPiece(p, piece('drink', 0, 4, 2));
-  p = addPiece(p, piece('dessert', 0, 3, 3));
-  p = addPiece(p, piece('room', 1, 1, 0));
-  p = addPiece(p, piece('room', 1, 2, 2));
-  p = addPiece(p, piece('wc', 1, 0, 2));
+  let p = emptyInterior(W, H);
+  p = fitted(p, 0, 1, 0, 3, 1, 'reception');
+  p = fitted(p, 0, 4, 0, 6, 3, 'buffet');
+  p = fitted(p, 0, 0, 2, 1, 3, 'restroom');
+  p = addFloor(p, W, H, false);
+  p = fitted(p, 1, 2, 0, 4, 1, 'bedroom', none);
+  p = fitted(p, 1, 2, 3, 4, 4, 'bedroom', none);
   return p;
 }
 
-describe('the Main Building (Pass 8)', () => {
-  it('is drawn as walls on flat land you own, beside a path, on the bigger islands only', () => {
-    const small = World.onIsland(islandLayout('coconutKey'), 50000);
-    expect(small.mainBuildingAllowed).toBe(false);
+/** Front desk downstairs and two bedrooms on each floor above. */
+function grid(floors: number): Interior {
+  let p = fitted(emptyInterior(W, H), 0, 1, 0, 3, 1, 'reception', none);
+  for (let f = 1; f <= floors; f++) {
+    p = addFloor(p, W, H, false);
+    p = fitted(p, f, 2, 0, 4, 1, 'bedroom', none);
+    p = fitted(p, f, 2, 3, 4, 4, 'bedroom', none);
+  }
+  return p;
+}
+
+describe('the Main Building plan (Pass 10)', () => {
+  it('walls close off rooms; a wall through a room makes two, taking it out joins them', () => {
+    let p = drawRoom(emptyInterior(W, H), W, H, 0, 1, 0, 6, 1, 'bedroom');
+    const beds = () => roomsOf(p, W, H).filter((r) => r.use === 'bedroom');
+    expect(beds()).toHaveLength(1);
+    expect(beds()[0].area).toBe(12);
+    const across = wallRun(W, H, 4, 0, 4, 2);
+    expect(across).toEqual([edgeV(W, 4, 0), edgeV(W, 4, 1)]);
+    p = setWalls(p, W, H, 0, across, true);
+    expect(beds().map((r) => r.area)).toEqual([6, 6]);
+    // Both halves got a door guests can reach.
+    expect(beds().every((r) => r.reached)).toBe(true);
+    p = setWalls(p, W, H, 0, across, false);
+    expect(beds().map((r) => r.area)).toEqual([12]);
+  });
+
+  it('an area closed off by hand can be given a use', () => {
+    let p = emptyInterior(W, H);
+    p = setWalls(p, W, H, 0, [...wallRun(W, H, 0, 3, 3, 3), ...wallRun(W, H, 3, 3, 3, 6)], true);
+    p = setUse(p, W, H, 0, cell(0, 5), 'gym');
+    const r = roomAt(roomsOf(p, W, H), 0, cell(2, 3))!;
+    expect(r).toMatchObject({ use: 'gym', area: 9, works: false, why: 'Needs a Gym Machine', reached: true });
+    p = furnish(p, W, H, 0, cell(0, 5), all);
+    expect(roomAt(roomsOf(p, W, H), 0, cell(2, 3))!.works).toBe(true);
+  });
+
+  it('rooms need a door, and doors keep clear of furniture', () => {
+    let p = fitted(emptyInterior(W, H), 0, 2, 0, 4, 1, 'bedroom');
+    const door = p.floors[0].doors[0];
+    const shut = toggleDoor(p, W, H, 0, door);
+    expect(shut.ok).toBe(true);
+    if (shut.ok) expect(roomAt(roomsOf(shut.int, W, H), 0, cell(2, 0))).toMatchObject({ works: false, why: 'Guests can’t reach it: add a door' });
+    const bed = p.floors[0].items.find((i) => i.kind === 'bed')!;
+    expect(itemProblem(p, W, H, 0, { ...bed })).toBe('Something is already there');
+    p = removeItem(p, 0, bed.x, bed.y);
+    expect(itemProblem(p, W, H, 0, { ...bed })).toBeNull();
+    expect(itemProblem(p, W, H, 0, { ...bed, kind: 'kitchen' })).toBe('Not in a Bedroom');
+    expect(itemProblem(p, W, H, 0, { kind: 'plant', x: 3, y: H - 1, rot: 0 })).toBe('Keep the front door clear');
+    expect(itemProblem(p, W, H, 0, { kind: 'plant', x: 0, y: 0, rot: 0 })).toBe('Keep the stairs clear');
+    expect(toggleDoor(p, W, H, 0, edgeH(W, H, 5, H)).ok).toBe(true); // the front door moves
+    expect(toggleDoor(p, W, H, 0, edgeV(W, 0, 3)).ok).toBe(false);
+  });
+
+  it('space, furniture and daylight make a better class of bedroom; noise next door hurts', () => {
+    const cls = (p: Interior, c: number) => roomAt(roomsOf(p, W, H), 0, c)!;
+    const small = fitted(emptyInterior(W, H), 0, 2, 0, 4, 0, 'bedroom');
+    expect(cls(small, cell(2, 0)).cls).toBe(1);
+    // Without research there's no private bathroom, so it stays Simple however big it is.
+    expect(cls(fitted(emptyInterior(W, H), 0, 1, 0, 4, 2, 'bedroom', none), cell(1, 0)).cls).toBe(1);
+    const mid = fitted(emptyInterior(W, H), 0, 2, 0, 3, 1, 'bedroom');
+    expect(cls(mid, cell(2, 0)).cls).toBe(2);
+    const big = fitted(emptyInterior(W, H), 0, 1, 0, 4, 2, 'bedroom');
+    expect(cls(big, cell(1, 0)).cls).toBe(4);
+    const noisy = fitted(mid, 0, 4, 0, 6, 3, 'buffet');
+    expect(cls(noisy, cell(2, 0)).comfort).toBe(cls(mid, cell(2, 0)).comfort - 1);
+  });
+
+  it('a more varied buffet is a better one', () => {
+    let p = drawRoom(emptyInterior(W, H), W, H, 0, 3, 0, 6, 3, 'buffet');
+    const add = (kind: 'food' | 'drink' | 'dessert' | 'table', x: number, y: number) => {
+      expect(itemProblem(p, W, H, 0, { kind, x, y, rot: 0 })).toBeNull();
+      p = addItem(p, 0, { kind, x, y, rot: 0 });
+    };
+    const q = () => roomAt(roomsOf(p, W, H), 0, cell(5, 0))!;
+    add('table', 5, 1);
+    expect(q().works).toBe(false);
+    add('food', 5, 0);
+    const one = q().quality;
+    add('drink', 6, 0);
+    add('dessert', 6, 1);
+    expect(q().quality).toBeGreaterThan(one + 1.5);
+    expect(q().units).toBe(4);
+  });
+
+  it('floors can be copied, the stairs moved and the sides pushed out and in', () => {
+    let p = fitted(emptyInterior(W, H), 0, 2, 0, 4, 1, 'bedroom');
+    p = addFloor(p, W, H, true);
+    expect(summarise(p, W, H).rooms).toBe(2);
+    const m = moveStairs(p, W, H, cell(6, 0));
+    expect(m.ok && summarise(m.int, W, H).rooms).toBe(2);
+    for (const side of ['left', 'right', 'back', 'front'] as const) {
+      const r = resizeInterior(p, W, H, side, 1);
+      if (!r.ok) throw new Error(r.reason);
+      expect(validInterior(r.w, r.h, r.int)).toEqual({ ok: true });
+      expect(summarise(r.int, r.w, r.h).rooms, side).toBe(2);
+      const back = resizeInterior(r.int, r.w, r.h, side, -1);
+      expect(back.ok, side).toBe(true);
+    }
+    expect(resizeInterior(p, W, H, 'back', -1).ok).toBe(false); // the stairs and beds are there
+  });
+
+  it('charges for what is added and gives half back for what goes', () => {
+    const a = emptyInterior(W, H);
+    const b = fullPlan();
+    const n = b.floors.reduce((s, f) => s + f.walls.length * WALL_COST + f.doors.length * DOOR_COST + f.items.reduce((x, i) => x + ITEMS[i.kind].cost, 0), 0);
+    expect(editCost(W, H, a, b)).toBe(n + W * H * FLOOR_TILE);
+    expect(editCost(W, H, b, a)).toBe(Math.round(-editCost(W, H, a, b) / 2));
+  });
+});
+
+describe('the Main Building in the resort', () => {
+  it('goes up on any island, on flat land you own beside a path', () => {
+    expect(World.onIsland(islandLayout('coconutKey'), 50000).canPlaceMain(0, 0, 5, 5)).not.toMatchObject({ reason: 'Only on the bigger islands' });
     const { w } = withMain();
-    expect(w.placeMain(1, 9, 4, 12).ok).toBe(false); // one per resort
+    expect(w.placeMain(1, 9, 4, 12)).toEqual({ ok: false, reason: 'One Main Building per resort' });
     const fresh = new World(16, 200000);
     const d = fresh.dock;
     for (let y = d.y - 1; y >= 0; y--) fresh.placePath(d.x, y);
     expect(fresh.canPlaceMain(d.x + 1, 2, d.x + 3, 5)).toEqual({ ok: false, reason: 'At least 4×4 tiles' });
     expect(fresh.canPlaceMain(d.x + 2, 2, d.x + 6, 5)).toEqual({ ok: false, reason: 'Must touch a path' });
-    const ok = fresh.canPlaceMain(d.x + 1, 2, d.x + 4, 5);
-    expect(ok.ok).toBe(true);
-    expect(ok.cost).toBe(16 * SHELL_TILE);
-    fresh.placeMain(d.x + 1, 2, d.x + 4, 5);
-    expect(fresh.buildingAt(d.x + 3, 3)?.kind).toBe('mainBuilding');
+    expect(fresh.canPlaceMain(d.x + 1, 2, d.x + 4, 5)).toMatchObject({ ok: true, cost: 16 * SHELL_TILE });
   });
 
-  it('places modules and furniture by their rules', () => {
-    let p: Interior = { buffet: [], pieces: [] };
-    // The door (front middle) and the stairs (back-left) stay clear.
-    expect(placeProblem(W, H, p, piece('room', 0, 0, 0))).toBe('Keep the door and the stairs clear');
-    expect(placeProblem(W, H, p, piece('room', 0, 3, 0))).toBe('Doesn’t fit inside the walls');
-    expect(placeProblem(W, H, p, piece('room', 0, 3, 0, 1))).toBeNull(); // turned, it fits
-    expect(placeProblem(W, H, p, piece('table', 0, 1, 2))).toBe('Furniture goes on the buffet floor');
-    p = paintBuffet(p, W, H, [cell(1, 2)], true);
-    expect(placeProblem(W, H, p, piece('table', 0, 1, 2))).toBeNull();
-    expect(placeProblem(W, H, p, piece('wc', 0, 0, 2))).toBe('Not on the buffet floor');
-    expect(placeProblem(W, H, p, piece('service', 1, 1, 0))).toBe('Guest Servicess go on the ground floor');
-    expect(placeProblem(W, H, p, piece('room', 2, 1, 0))).toBe('Furnish the floor below first');
-    p = addPiece(p, piece('table', 0, 1, 2));
-    expect(placeProblem(W, H, p, piece('food', 0, 1, 2))).toBe('Something is already there');
-    // Floor under furniture can't be taken up until the furniture goes.
-    expect(paintBuffet(p, W, H, [cell(1, 2)], false).buffet).toContain(cell(1, 2));
-    const t = pieceAt(p, W, 0, cell(1, 2))!;
-    p = removePiece(p, t);
-    expect(paintBuffet(p, W, H, [cell(1, 2)], false).buffet).toEqual([]);
-  });
-
-  it('turns its plan into wings: rooms, Guest Services, a buffet and restrooms', () => {
+  it('every working room becomes part of the resort, two restaurants included', () => {
     const { w, main } = withMain();
     const sim = new Sim(w);
-    const money = w.money;
-    const plan = fullPlan();
-    const r = sim.editInterior(main.id, plan);
-    expect(r.ok).toBe(true);
-    const s = summarise(plan);
-    expect(s).toMatchObject({ rooms: 2, floors: 2, reception: true, wc: 1, seats: 16, food: 1, drink: 1, dessert: 1 });
-    expect(s.quality).toBeGreaterThan(3);
-    const kinds = w.wingsOf(main.id).map((b) => b.kind).sort();
-    expect(kinds).toEqual(['buffetHall', 'hotelRooms', 'lobbyDesk', 'restrooms']);
-    const rooms = w.wingsOf(main.id).find((b) => b.kind === 'hotelRooms')!;
-    expect(sim.capacity(rooms)).toBe(2);
+    expect(sim.editInterior(main.id, fullPlan()).ok).toBe(true);
+    expect(w.wingsOf(main.id).map((b) => b.kind).sort()).toEqual(['buffetHall', 'hotelRooms', 'lobbyDesk', 'restrooms']);
     expect(sim.hasFrontDesk).toBe(true);
     const buffet = w.wingsOf(main.id).find((b) => b.kind === 'buffetHall')!;
-    expect(sim.venueDef(buffet)!.capacity).toBe(16);
-    const pieces = plan.pieces.reduce((n, p) => n + PIECES[p.kind].cost, 0);
-    expect(money - w.money).toBe(pieces + 8 * BUFFET_TILE + 5 * 4 * FLOOR_TILE);
-    expect(main.floors).toBe(2);
-    expect(w.buildingAt(main.x + 1, main.y + 1)?.id).toBe(main.id);
+    expect(sim.venueDef(buffet)!.capacity).toBe(roomsOf(main.interior!, W, H).find((r) => r.use === 'buffet')!.units);
+    let p = fitted(emptyInterior(W, H), 0, 1, 0, 6, 1, 'italian');
+    p = fitted(p, 0, 0, 3, 1, 5, 'gym');
+    p = addFloor(p, W, H, false);
+    p = fitted(p, 1, 1, 0, 6, 1, 'italian');
+    expect(sim.editInterior(main.id, p).ok).toBe(true);
+    const ids = w.wingsOf(main.id).filter((b) => b.kind === 'italianRestaurant').map((b) => b.id);
+    expect(ids).toHaveLength(2);
+    // Editing one room leaves the others' wings (and their prices) alone.
+    sim.setPrice(ids[1], 4);
+    const plant = p.floors[0].items.find((i) => i.kind === 'plant');
+    expect(sim.editInterior(main.id, plant ? removeItem(p, 0, plant.x, plant.y) : p).ok).toBe(true);
+    expect(w.wingsOf(main.id).filter((b) => b.kind === 'italianRestaurant').map((b) => b.id)).toEqual(ids);
+    expect(sim.venue(ids[1]).price).toBe(4);
+    // Pushing a wall out keeps them too.
+    expect(sim.resizeMain(main.id, 'back', 1).ok).toBe(true);
+    expect(w.wingsOf(main.id).filter((b) => b.kind === 'italianRestaurant').map((b) => b.id)).toEqual(ids);
   });
 
-  it('a bigger, more varied buffet is a better one', () => {
-    let p: Interior = { buffet: [], pieces: [] };
-    p = paintBuffet(p, W, H, [cell(1, 2), cell(3, 2), cell(4, 2), cell(3, 3), cell(4, 3)], true);
-    p = addPiece(addPiece(p, piece('table', 0, 1, 2)), piece('food', 0, 3, 2));
-    const one = summarise(p).quality;
-    const more = addPiece(addPiece(p, piece('drink', 0, 4, 2)), piece('dessert', 0, 3, 3));
-    expect(summarise(more).quality).toBeGreaterThan(one + 1.5);
-    expect(summarise(addPiece(more, piece('food', 0, 4, 3))).quality).toBeGreaterThan(summarise(more).quality);
-  });
-
-  it('gives half back for what you take out, and won’t take rooms guests are in', () => {
+  it('asks for research first', () => {
     const { w, main } = withMain();
     const sim = new Sim(w);
-    sim.editInterior(main.id, fullPlan());
-    const rooms = w.wingsOf(main.id).find((b) => b.kind === 'hotelRooms')!;
+    sim.progression = true;
+    const p = fitted(emptyInterior(W, H), 0, 1, 0, 6, 1, 'italian');
+    expect(sim.editInterior(main.id, p)).toMatchObject({ ok: false, reason: expect.stringMatching(/^Research /) });
+    expect(sim.editInterior(main.id, fitted(emptyInterior(W, H), 0, 2, 0, 4, 1, 'bedroom', none)).ok).toBe(true);
+  });
+
+  it('won’t take beds guests are in, but moves guests when a room is upgraded', () => {
+    const { w, main } = withMain();
+    const sim = new Sim(w);
+    const plan = fullPlan();
+    sim.editInterior(main.id, plan);
+    const simple = w.wingsOf(main.id).find((b) => b.kind === 'hotelRooms')!;
     oneFerry(sim, 2);
     sim.autoCheckIn = true;
     runHours(sim, 2);
-    expect(sim.occupancy(rooms.id)).toBe(2);
-    const room = pieceAt(main.interior!, W, 1, cell(1, 0))!;
-    expect(sim.editInterior(main.id, removePiece(main.interior!, room))).toEqual({ ok: false, reason: 'Guests are staying in those rooms' });
-    const before = w.money;
-    const wc = pieceAt(main.interior!, W, 1, cell(0, 2))!;
-    expect(sim.editInterior(main.id, removePiece(main.interior!, wc)).ok).toBe(true);
-    expect(w.money - before).toBe(PIECES.wc.cost / 2);
+    expect(sim.occupancy(simple.id)).toBe(2);
+    const bed = plan.floors[1].items.find((i) => i.kind === 'bed')!;
+    expect(sim.editInterior(main.id, removeItem(plan, 1, bed.x, bed.y))).toEqual({ ok: false, reason: 'Guests are staying in those rooms' });
+    const better = fitted(plan, 1, 2, 0, 5, 1, 'bedroom');
+    expect(sim.editInterior(main.id, better).ok).toBe(true);
+    const wings = w.wingsOf(main.id).filter((b) => b.kind.startsWith('hotel'));
+    expect(wings.length).toBe(2);
+    expect(wings.map((b) => sim.occupancy(b.id))).toEqual([1, 1]);
+    runHours(sim, 1);
+    expect(sim.guests.filter((g) => g.leaving)).toHaveLength(0);
   });
 
   it('guests book its rooms and eat at its buffet', () => {
@@ -167,16 +267,43 @@ describe('the Main Building (Pass 8)', () => {
 
   it('saves and reloads with its walls, plan and wings', () => {
     const { w, main } = withMain();
-    const sim = new Sim(w);
-    sim.editInterior(main.id, fullPlan());
+    new Sim(w).editInterior(main.id, fullPlan());
     const back = World.fromSnapshot(JSON.parse(JSON.stringify(w.snapshot())));
     const m2 = back.buildings.find((b) => b.kind === 'mainBuilding')!;
-    expect(m2.size).toEqual(main.size);
-    expect(summarise(m2.interior!).rooms).toBe(2);
-    expect(back.wingsOf(m2.id)).toHaveLength(4);
-    expect(back.buildingAt(main.x + 2, main.y + 2)?.id).toBe(m2.id);
+    expect(m2.interior).toEqual(main.interior);
+    expect(back.wingsOf(m2.id)).toEqual(w.wingsOf(main.id));
     expect(back.removeBuilding(m2.id).ok).toBe(true);
     expect(back.buildings.some((b) => b.parentId === m2.id)).toBe(false);
+  });
+
+  it('a plan from before Pass 10 turns into rooms that still work, with the same wings', () => {
+    const { w, main } = withMain();
+    const old = {
+      buffet: [3, 4, 5, 6].flatMap((x) => [2, 3].map((y) => cell(x, y))),
+      pieces: [
+        { kind: 'service', floor: 0, x: 1, y: 0, rot: 0 },
+        { kind: 'wc', floor: 0, x: 0, y: 3, rot: 0 },
+        { kind: 'food', floor: 0, x: 3, y: 2, rot: 0 },
+        { kind: 'drink', floor: 0, x: 4, y: 2, rot: 0 },
+        { kind: 'table', floor: 0, x: 5, y: 3, rot: 0 },
+        { kind: 'room', floor: 1, x: 1, y: 0, rot: 0 },
+        { kind: 'room', floor: 1, x: 4, y: 0, rot: 0 },
+        { kind: 'room', floor: 1, x: 0, y: 2, rot: 1 },
+        { kind: 'room', floor: 1, x: 2, y: 2, rot: 1 },
+      ],
+    };
+    const snap = JSON.parse(JSON.stringify(w.snapshot()));
+    const m = snap.buildings.find((b: { id: number }) => b.id === main.id);
+    m.interior = old;
+    const wing = (id: number, kind: string, units: number) => ({ id, kind, x: m.x, y: m.y, rot: 0, builtDay: 1, parentId: m.id, units });
+    snap.buildings.push(wing(901, 'hotelRooms', 4), wing(902, 'buffetHall', 4), wing(903, 'lobbyDesk', 1), wing(904, 'restrooms', 2));
+    const back = World.fromSnapshot(snap);
+    const wings = back.wingsOf(main.id);
+    expect(wings.map((b) => [b.id, b.kind, b.units])).toEqual([[901, 'hotelRooms', 4], [902, 'buffetHall', 4], [903, 'lobbyDesk', 1], [904, 'restrooms', 2]]);
+    const b2 = back.buildings.find((b) => b.id === main.id)!;
+    expect(summarise(b2.interior!, W, H)).toMatchObject({ rooms: 4, floors: 2, reception: true, buffet: true, broken: 0 });
+    expect(validInterior(W, H, b2.interior!)).toEqual({ ok: true });
+    expect(normaliseInterior(null, W, H)).toEqual(emptyInterior(W, H));
   });
 });
 
@@ -190,13 +317,8 @@ describe('automation (Pass 8)', () => {
     expect(sim.setAutoAssign(true)).toBe(true);
     expect(sim.autoCheckIn).toBe(true);
     expect(sim.autoMaintenanceUnlocked).toBe(false);
-    // Three floors of two rooms, and three blocks of Basic Rooms: twelve rooms.
-    let p: Interior = { buffet: [], pieces: [] };
-    p = addPiece(p, piece('service', 0, 1, 0));
-    for (const f of [1, 2, 3]) {
-      p = addPiece(p, piece('room', f, 1, 0));
-      p = addPiece(p, piece('room', f, 2, 2));
-    }
+    // Six rooms over three floors, and three blocks of Basic Rooms: twelve rooms.
+    const p = grid(3);
     expect(sim.editInterior(main.id, p).ok).toBe(true);
     for (const y of [2, 5, 8]) expect(w.placeBuilding('basicRooms', w.dock.x - 2, y, 0).ok).toBe(true);
     expect(sim.totalRooms).toBeGreaterThan(10);

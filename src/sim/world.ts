@@ -1,7 +1,23 @@
 import { resample } from './strokes';
 import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeScale, routeStarts, type Landmark, type Route } from './activities';
-import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, normaliseInterior, summarise, validInterior, type Interior } from './mainBuilding';
-import { inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
+import {
+  HOTEL_KINDS,
+  MAIN_MAX_H,
+  MAIN_MAX_W,
+  MAIN_MIN,
+  REFUND,
+  SHELL_TILE,
+  editCost,
+  emptyInterior,
+  mainValue,
+  normaliseInterior,
+  resizeInterior,
+  roomsOf,
+  validInterior,
+  type Interior,
+  type Side as WallSide,
+} from './mainBuilding';
+import { toMap, inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
 import { MAX_MODULES, MODULES, SIDES, moduleRect, type Module, type ModuleKind, type Side } from './modules';
 import {
   zoneOf,
@@ -144,6 +160,9 @@ export interface Building {
   /** Pass 8, a wing inside a Main Building: its parent, and how many rooms, seats or stalls. */
   parentId?: number;
   units?: number;
+  /** Pass 10, a room in a Main Building: how good it is (1–5), and its floor and first cell. */
+  quality?: number;
+  room?: { f: number; c: number };
 }
 
 /**
@@ -173,7 +192,7 @@ export function floorsOf(b: Building): number {
 /** Everything spent on a building: its price, extra floors and an elevator. */
 export function investedIn(b: Building): number {
   if (b.kind === 'mainBuilding' && b.size && b.interior) return mainValue(b.size.w, b.size.h, b.interior) + (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
-  if (BUILDINGS[b.kind].component) return 0;
+  if (b.parentId !== undefined) return 0;
   const extras = (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
   return BUILDINGS[b.kind].cost + (floorsOf(b) - 1) * floorCost(b.kind) + (b.elevator ? ELEVATOR_COST : 0) + extras;
 }
@@ -672,19 +691,12 @@ export class World {
 
   // ---------- the Main Building (Pass 8) ----------
 
-  /** Room for a Main Building on this island (the bigger ones). */
-  get mainBuildingAllowed(): boolean {
-    // Bigger maps (Pass 9) don't make the smallest island a big one: compare as drawn.
-    return (this.size >= MAIN_ISLAND_SIZE && this.size / (this.layout.upscale ?? 1) >= 30) || !this.layout.terrain;
-  }
-
   /** Walls drawn from one corner tile to the other. */
   canPlaceMain(x0: number, y0: number, x1: number, y1: number): Result & { cost?: number } {
     const x = Math.min(x0, x1);
     const y = Math.min(y0, y1);
     const w = Math.abs(x1 - x0) + 1;
     const h = Math.abs(y1 - y0) + 1;
-    if (!this.mainBuildingAllowed) return fail('Only on the bigger islands');
     if (this.buildings.some((b) => b.kind === 'mainBuilding')) return fail('One Main Building per resort');
     if (w < MAIN_MIN || h < MAIN_MIN) return fail(`At least ${MAIN_MIN}×${MAIN_MIN} tiles`);
     if (Math.max(w, h) > MAIN_MAX_W || Math.min(w, h) > MAIN_MAX_H) return fail(`At most ${MAIN_MAX_W}×${MAIN_MAX_H} tiles`);
@@ -713,7 +725,7 @@ export class World {
     const y = Math.min(y0, y1);
     const w = Math.abs(x1 - x0) + 1;
     const h = Math.abs(y1 - y0) + 1;
-    const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(), floors: 1 };
+    const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(w, h), floors: 1 };
     this.money -= check.cost!;
     this.putBuilding(b);
     this.settle(b);
@@ -721,43 +733,85 @@ export class World {
     return { ok: true, building: b };
   }
 
+  /** The wings a floor plan asks for: bedrooms by class, and one for every other working room. */
+  private wantedWings(b: Building): Array<{ kind: BuildingKind; units: number; quality?: number; room?: { f: number; c: number }; cells?: number[] }> {
+    const rooms = roomsOf(b.interior!, b.size!.w, b.size!.h).filter((r) => r.works && r.kind);
+    return [
+      ...HOTEL_KINDS.map((kind) => ({ kind, units: rooms.filter((r) => r.kind === kind).length })).filter((x) => x.units > 0),
+      ...rooms.filter((r) => r.use !== 'bedroom').map((r) => ({ kind: r.kind!, units: r.units, quality: r.quality, room: { f: r.floor, c: r.cells[0] }, cells: r.cells })),
+    ];
+  }
+
+  /** Bring a Main Building's wings in line with its floor plan, keeping the ones that carry on. */
+  private syncWings(b: Building): void {
+    const left = this.wingsOf(b.id);
+    const make: Array<ReturnType<World['wantedWings']>[number]> = [];
+    for (const want of this.wantedWings(b)) {
+      // The same room as before: same kind, and its name-tag cell is still inside.
+      const k = left.findIndex((x) => x.kind === want.kind && (!want.cells || !x.room || (x.room.f === want.room!.f && want.cells.includes(x.room.c))));
+      if (k < 0) {
+        make.push(want);
+        continue;
+      }
+      const [wing] = left.splice(k, 1);
+      wing.units = want.units;
+      if (want.room) {
+        wing.quality = want.quality;
+        wing.room = want.room;
+      }
+    }
+    for (const x of left) this.dropBuilding(x.id);
+    for (const { kind, units, quality, room } of make)
+      this.putBuilding({ id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: b.id, units, condition: b.condition, ...(room ? { quality, room } : {}) });
+  }
+
   /**
-   * Change a Main Building's floor plan: pay for what's added (or get half back for what's
-   * taken out), then bring its wings in line. `keep(kind, units)` can refuse to shrink a wing
-   * (the Sim won't take away rooms guests are staying in).
+   * Change a Main Building's floor plan: pay for what's added, get half back for what's taken
+   * out (or `exact` coins: undoing an edit), then bring its wings in line.
    */
-  setInterior(id: number, next: Interior, keep?: (wing: Building, units: number) => string | null): Result & { cost?: number } {
+  setInterior(id: number, next: Interior, exact?: number): Result & { cost?: number } {
     const b = this.buildingsById.get(id);
     if (!b || b.kind !== 'mainBuilding' || !b.size || !b.interior) return fail('No Main Building there');
     const { w, h } = b.size;
     const valid = validInterior(w, h, next);
     if (!valid.ok) return valid;
-    const cost = editCost(w, h, b.interior, next);
+    const cost = exact ?? editCost(w, h, b.interior, next);
     if (cost > 0 && this.money < cost) return fail('Not enough coins');
-    const s = summarise(next);
-    const want: Array<[BuildingKind, number]> = [
-      ['hotelRooms', s.rooms],
-      ['lobbyDesk', s.reception ? 1 : 0],
-      ['buffetHall', s.seats],
-      ['restrooms', s.wc * 2],
-    ];
-    const wings = this.wingsOf(id);
-    if (keep)
-      for (const [kind, units] of want) {
-        const wing = wings.find((x) => x.kind === kind);
-        const why = wing ? keep(wing, units) : null;
-        if (why) return fail(why);
-      }
     this.money -= cost;
     b.interior = structuredClone(next);
-    b.floors = s.floors;
-    for (const [kind, units] of want) {
-      const wing = wings.find((x) => x.kind === kind);
-      if (units > 0 && !wing)
-        this.putBuilding({ id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: id, units, condition: b.condition });
-      else if (units > 0 && wing) wing.units = units;
-      else if (wing) this.dropBuilding(wing.id);
-    }
+    b.floors = next.floors.length;
+    this.syncWings(b);
+    this.emit();
+    return { ok: true, cost };
+  }
+
+  /** Push a Main Building's wall out by a tile, or pull it in. */
+  resizeMain(id: number, side: WallSide, by: 1 | -1): Result & { cost?: number } {
+    const b = this.buildingsById.get(id);
+    if (!b || b.kind !== 'mainBuilding' || !b.size || !b.interior) return fail('No Main Building there');
+    const r = resizeInterior(b.interior, b.size.w, b.size.h, side, by);
+    if (!r.ok) return r;
+    const was = this.rectOf(b);
+    const shift = by / 2;
+    const c = toMap(was, side === 'left' ? -shift : side === 'right' ? shift : 0, side === 'back' ? -shift : side === 'front' ? shift : 0);
+    const rect: Rect = { ...c, w: r.w, h: r.h, a: was.a };
+    const level = this.heightAt(Math.floor(was.x), Math.floor(was.y));
+    if (by > 0) {
+      const ground = this.groundFor(rect, level, b);
+      if (!ground.ok) return ground;
+      if (rasterRect(rect).some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
+    } else if (!this.nodesNear(rect, level).length) return fail('Must be near a path');
+    const d = mainValue(r.w, r.h, r.int) - mainValue(b.size.w, b.size.h, b.interior);
+    const cost = d > 0 ? d : Math.round(d * REFUND);
+    if (cost > 0 && this.money < cost) return fail('Not enough coins');
+    this.money -= cost;
+    // Rooms keep their wings: move the name tags along with the cells.
+    for (const x of this.wingsOf(id)) if (x.room) x.room = { f: x.room.f, c: (Math.floor(x.room.c / b.size.w) + r.dy) * r.w + (x.room.c % b.size.w) + r.dx };
+    b.size = { w: r.w, h: r.h };
+    b.interior = r.int;
+    Object.assign(b, this.anchor(rect), { free: { x: rect.x, y: rect.y, a: rect.a } });
+    this.syncWings(b);
+    this.settle(b);
     this.emit();
     return { ok: true, cost };
   }
@@ -947,7 +1001,6 @@ export class World {
 
   /** A Main Building's walls as a rectangle at any point and angle (whole tiles in size). */
   canPlaceMainFree(r: Rect): Result & { cost?: number } {
-    if (!this.mainBuildingAllowed) return fail('Only on the bigger islands');
     if (this.buildings.some((b) => b.kind === 'mainBuilding')) return fail('One Main Building per resort');
     if (r.w < MAIN_MIN || r.h < MAIN_MIN) return fail(`At least ${MAIN_MIN}×${MAIN_MIN} tiles`);
     if (Math.max(r.w, r.h) > MAIN_MAX_W || Math.min(r.w, r.h) > MAIN_MAX_H) return fail(`At most ${MAIN_MAX_W}×${MAIN_MAX_H} tiles`);
@@ -973,7 +1026,7 @@ export class World {
       builtDay: this.day,
       free: { x: r.x, y: r.y, a: r.a },
       size: { w: r.w, h: r.h },
-      interior: emptyInterior(),
+      interior: emptyInterior(r.w, r.h),
       floors: 1,
     };
     this.putBuilding(b);
@@ -1727,9 +1780,14 @@ export class World {
     });
     for (const b of s.buildings) {
       const c = structuredClone(b);
-      // A plan from before the 3D floor editor starts empty (its walls stay).
-      if (c.kind === 'mainBuilding') c.interior = normaliseInterior(c.interior);
       this.putBuilding(c);
+    }
+    // Plans from before Pass 10 become walls and rooms; their wings carry on.
+    for (const c of this.buildings) {
+      if (c.kind !== 'mainBuilding' || !c.size || c.interior?.v === 2) continue;
+      c.interior = normaliseInterior(c.interior, c.size.w, c.size.h);
+      c.floors = c.interior.floors.length;
+      this.syncWings(c);
     }
     // Wings have no tiles of their own: only their Main Building marks the map.
     this.syncOcc();

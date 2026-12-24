@@ -40,7 +40,7 @@ import { monthName, monthYear } from './sim/calendar';
 import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
-import type { Interior } from './sim/mainBuilding';
+import { HOTEL_KINDS, MAIN_MIN, SHELL_TILE } from './sim/mainBuilding';
 import { priceOf, type PriceStep } from './sim/needs';
 
 type Tool =
@@ -348,10 +348,10 @@ export class Game {
     );
     this.coach = new Coach(hudRoot);
     this.interior = new InteriorEditor(hudRoot, {
-      onEdit: (next) => this.editInterior(next),
-      onBuffetPrice: (step) => {
-        const wing = this.mainWing('buffetHall');
-        if (wing) this.sim.setPrice(wing.id, step);
+      onEdit: (next, exact) => this.afterInterior(this.sim.editInterior(this.mainBuilding?.id ?? -1, next, exact)),
+      onResize: (side, by) => this.afterInterior(this.sim.resizeMain(this.mainBuilding?.id ?? -1, side, by)),
+      onPrice: (id, step) => {
+        this.sim.setPrice(id, step);
         this.save();
       },
       onClose: () => undefined,
@@ -427,6 +427,8 @@ export class Game {
 
   /** Per animation frame: advance the fixed-tick sim, then move the views. */
   private frame(dt: number): boolean {
+    // The Main Building's editor fills the screen: time waits, and nothing is drawn behind it.
+    if (this.interior.open) return false;
     if (this.panKeys.size) this.panByKeys(dt);
     if (this.speed > 0) {
       this.tickAcc += dt * this.speed;
@@ -526,18 +528,18 @@ export class Game {
     this.badgesAt = performance.now();
     this.badges.update(
       this.world.buildings
-        .filter((b) => this.sim.isRoom(b))
+        .filter((b) => (this.sim.isRoom(b) && b.parentId === undefined) || (b.kind === 'mainBuilding' && this.asRoom(b)))
         .map((b) => {
           const at = this.world.rectOf(b);
-          const parent = b.parentId !== undefined ? this.world.building(b.parentId) : undefined;
+          // The Main Building shows all its bedrooms as one, above its roof.
+          const rooms = b.kind === 'mainBuilding' ? this.world.wingsOf(b.id).filter((x) => HOTEL_KINDS.includes(x.kind)) : [b];
           return {
             id: b.id,
             x: at.x,
             z: at.y,
-            // A Main Building's rooms: above its roof (a tall lobby and a storey per floor).
-            top: this.view.floorOf(parent ?? b) + (parent ? 1.3 : 1.15) + 0.58 * (((parent ?? b).floors ?? 1) - 1),
-            occupied: this.sim.occupancy(b.id),
-            capacity: this.sim.capacity(b),
+            top: this.view.floorOf(b) + (b.kind === 'mainBuilding' ? 1.3 : 1.15) + 0.58 * ((b.floors ?? 1) - 1),
+            occupied: rooms.reduce((n, x) => n + this.sim.occupancy(x.id), 0),
+            capacity: rooms.reduce((n, x) => n + this.sim.capacity(x), 0),
             condition: conditionOf(b),
           };
         }),
@@ -791,10 +793,12 @@ export class Game {
     if (!g) return this.view.clearRoomMarks();
     const marks: RoomMark[] = [];
     for (const b of this.world.buildings) {
-      if (!this.sim.isRoom(b)) continue;
-      if (!this.sim.hasVacancy(b)) marks.push({ id: b.id, tone: 'info', label: 'Full', floors: b.floors });
+      // The Main Building shows its best free bedroom for them.
+      const room = b.parentId === undefined ? this.asRoom(b) : null;
+      if (!room) continue;
+      if (!this.sim.hasVacancy(room)) marks.push({ id: b.id, tone: 'info', label: 'Full', floors: b.floors });
       else {
-        const { score } = this.sim.match(g, b);
+        const { score } = this.sim.match(g, room);
         marks.push({ id: b.id, tone: this.markTone(score), label: String(score), floors: b.floors });
       }
     }
@@ -836,7 +840,7 @@ export class Game {
     if (!d.moved) return;
     const g = this.sim.guest(d.id);
     const room = document.elementFromPoint(e.clientX, e.clientY) === canvas ? this.roomAt(e.clientX, e.clientY) : null;
-    this.view.focusRoomMark(room?.id ?? null);
+    this.view.focusRoomMark(room?.parentId ?? room?.id ?? null);
     if (!g) return this.hud.hideChip();
     if (!room) return this.hud.showChip('Drop on a room', 'info', e.clientX, e.clientY);
     if (!this.sim.hasVacancy(room)) return this.hud.showChip('Full', 'bad', e.clientX, e.clientY);
@@ -1322,9 +1326,9 @@ export class Game {
     this.hud.setLandPrice(land);
     this.hud.setAffordable('land', this.world.money >= land);
     for (const k of BUILDING_KINDS) this.hud.setAffordable(k, this.world.money >= BUILDINGS[k].cost);
-    // Pass 8: the Main Building is for the bigger islands, one per resort; walls from 150 a tile.
-    this.hud.setCardHidden('mainBuilding', !this.world.mainBuildingAllowed || !!this.mainBuilding);
-    this.hud.setAffordable('mainBuilding', this.world.money >= 9 * 150);
+    // One Main Building per resort.
+    this.hud.setCardHidden('mainBuilding', !!this.mainBuilding);
+    this.hud.setAffordable('mainBuilding', this.world.money >= MAIN_MIN * MAIN_MIN * SHELL_TILE);
     // A ghost that just became affordable should turn green.
     if (this.tool.type === 'build' && this.ghostAt) this.previewBuild(this.ghostAt);
   }
@@ -1691,40 +1695,41 @@ export class Game {
     return this.world.buildings.find((b) => b.kind === 'mainBuilding');
   }
 
-  private mainWing(kind: 'hotelRooms' | 'buffetHall' | 'lobbyDesk' | 'restrooms') {
-    const m = this.mainBuilding;
-    return m ? this.world.wingsOf(m.id).find((b) => b.kind === kind) : undefined;
-  }
-
-  /** A building you can put guests in: a room building, or the Main Building's hotel rooms. */
+  /** A building you can put guests in: a room building, or the Main Building's best free room for them. */
   private asRoom(b: ReturnType<World['buildingAt']>) {
     if (!b) return null;
-    if (b.kind === 'mainBuilding') return this.world.wingsOf(b.id).find((x) => x.kind === 'hotelRooms') ?? null;
-    return this.sim.isRoom(b) ? b : null;
+    if (b.kind !== 'mainBuilding') return this.sim.isRoom(b) ? b : null;
+    const wings = this.world.wingsOf(b.id).filter((x) => HOTEL_KINDS.includes(x.kind));
+    const free = wings.filter((x) => this.sim.hasVacancy(x));
+    const id = this.cardDrag?.id ?? this.selectedGuest;
+    const g = id !== null ? this.sim.guest(id) : undefined;
+    if (g && free.length > 1) return free.map((x) => ({ x, m: this.sim.match(g, x).score })).sort((p, q) => q.m - p.m)[0].x;
+    return free[0] ?? wings[0] ?? null;
   }
 
   private openInterior(): void {
     const m = this.mainBuilding;
     if (!m || !m.size || !m.interior) return;
-    const rooms = this.mainWing('hotelRooms');
-    const buffet = this.mainWing('buffetHall');
+    const wings = this.world.wingsOf(m.id);
     const view = {
       id: m.id,
       w: m.size.w,
       h: m.size.h,
       interior: m.interior,
-      roomsInUse: rooms ? this.sim.occupancy(rooms.id) : 0,
-      buffetPrice: buffet ? this.sim.venue(buffet.id).price : null,
-      buffetPrices: [0, 1, 2, 3, 4].map((i) => priceOf('buffetHall', i as PriceStep)),
+      roomsInUse: wings.filter((x) => HOTEL_KINDS.includes(x.kind)).reduce((n, x) => n + this.sim.occupancy(x.id), 0),
+      has: (topic: string) => this.sim.hasTopic(topic),
+      wings: wings.flatMap((x) => {
+        if (!x.room || !this.sim.venueDef(x)) return [];
+        const v = this.sim.venue(x.id);
+        const paid = priceOf(x.kind, 2) > 0;
+        return [{ id: x.id, floor: x.room.f, cell: x.room.c, price: v.price, prices: paid ? [0, 1, 2, 3, 4].map((i) => priceOf(x.kind, i as PriceStep)) : [], line: paid ? `${v.visitsToday} sold this month · ${v.revenueToday} coins` : `${v.visitsToday} visits this month` }];
+      }),
     };
     if (this.interior.open) this.interior.update(view);
     else this.interior.show(view);
   }
 
-  private editInterior(next: Interior) {
-    const m = this.mainBuilding;
-    if (!m) return { ok: false as const, reason: 'No Main Building' };
-    const r = this.sim.editInterior(m.id, next);
+  private afterInterior(r: { ok: true; cost: number } | { ok: false; reason: string }) {
     if (!r.ok) {
       this.sfx.play('error');
       return r;
@@ -1732,7 +1737,7 @@ export class Game {
     this.sfx.play(r.cost > 0 ? 'place' : 'tap');
     if (r.cost > 0) this.hud.bump('coins');
     this.save();
-    queueMicrotask(() => this.openInterior());
+    queueMicrotask(() => this.interior.open && this.openInterior());
     return r;
   }
 

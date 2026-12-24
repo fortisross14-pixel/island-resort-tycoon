@@ -1,14 +1,23 @@
 import * as THREE from 'three';
 import { Kit, PALETTE as P } from './kit';
 import { mergeByMaterial } from './models';
-import { pieceModel } from './interiorModels';
-import { pieceSize, reservedCell, type Interior, type Piece, type PieceKind } from '../sim/mainBuilding';
+import { itemModel } from './interiorModels';
+import { USES, doorColumn, edgeInfo, stairsCell, type Interior, type Item, type Room } from '../sim/mainBuilding';
+
+const WALL = 0.42;
+const T = 0.07;
+
+export interface Ghost {
+  ok: boolean;
+  cells?: number[];
+  edges?: number[];
+  item?: Item;
+}
 
 /**
- * The Main Building's floor in 3D (Pass 8), for the floor editor: the floor with a grid, low
- * cut-away walls, the door and the stairs, every piece on that floor, and a ghost of the
- * piece you're about to place. It has its own renderer on the editor's canvas and draws only
- * when something changes.
+ * One floor of the Main Building in 3D, for the editor: tinted rooms, low cut-away walls with
+ * doors, the furniture, and a ghost of what you're about to do. It has its own renderer and
+ * draws only when something changes. Pinch, wheel or drag to look around.
  */
 export class InteriorScene {
   private renderer: THREE.WebGLRenderer;
@@ -20,9 +29,14 @@ export class InteriorScene {
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private w = 1;
   private h = 1;
-  private ghostMats = {
-    ok: new THREE.MeshBasicMaterial({ color: '#4fe07a', transparent: true, opacity: 0.55, depthWrite: false }),
-    bad: new THREE.MeshBasicMaterial({ color: '#ff5a4f', transparent: true, opacity: 0.55, depthWrite: false }),
+  private zoom = 1;
+  private pan = { x: 0, y: 0 };
+  /** Called whenever the picture changes, so labels can follow. */
+  onDraw: () => void = () => {};
+  private mats = {
+    ok: new THREE.MeshBasicMaterial({ color: '#35c968', transparent: true, opacity: 0.55, depthWrite: false }),
+    bad: new THREE.MeshBasicMaterial({ color: '#ff5a4f', transparent: true, opacity: 0.6, depthWrite: false }),
+    pick: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.4, depthWrite: false }),
   };
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -30,141 +44,208 @@ export class InteriorScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.scene.add(new THREE.HemisphereLight('#fff6e0', '#8aa0a8', 1.7));
-    const sun = new THREE.DirectionalLight('#fff1d6', 2.0);
-    sun.position.set(-4, 10, 6);
+    // Shadows change with the plan, not with the ghost under your finger.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.scene.add(new THREE.HemisphereLight('#fff6e0', '#8aa0a8', 1.8));
+    const sun = new THREE.DirectionalLight('#fff1d6', 1.9);
+    sun.position.set(-5, 14, 7);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
-    this.scene.add(sun, sun.target);
-    this.scene.add(this.content, this.ghost);
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.normalBias = 0.03;
+    Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13 });
+    this.scene.add(sun, sun.target, this.content, this.ghost);
   }
 
-  /** Show a floor of a building w × h tiles. */
-  show(w: number, h: number, floor: number, int: Interior): void {
+  private at(x: number, y: number): [number, number] {
+    return [x - this.w / 2, y - this.h / 2];
+  }
+
+  show(w: number, h: number, floor: number, int: Interior, rooms: Room[], picked: Room | null): void {
+    if (w !== this.w || h !== this.h) this.resetView();
     this.w = w;
     this.h = h;
-    for (const c of [...this.content.children]) this.content.remove(c);
+    this.clear(this.content);
+    const fl = int.floors[floor];
     const k = new Kit();
-    // Floor slab, the grid, and the walls round the outside (cut low, the door gap at the front).
-    k.box(w, 0.06, h, floor === 0 ? '#e8dcc4' : '#efe3cb', 0, -0.06, 0);
-    const t = 0.08;
-    const door = floor === 0 ? Math.floor(w / 2) : -1;
-    k.box(w + t, 0.45, t, '#fff4e2', 0, -0.06, -h / 2 - t / 2);
-    k.box(t, 0.45, h + t, '#fff4e2', -w / 2 - t / 2, -0.06, 0);
-    k.box(t, 0.45, h + t, '#fff4e2', w / 2 + t / 2, -0.06, 0);
-    for (let x = 0; x < w; x++) if (x !== door) k.box(1, 0.2, t, '#fff4e2', -w / 2 + x + 0.5, -0.06, h / 2 + t / 2);
-    const buffet = new Set(floor === 0 ? int.buffet : []);
+    k.box(w + 0.5, 0.1, h + 0.5, '#cdbf9f', 0, -0.12, 0);
+    const tint = new Map<number, string>();
+    for (const r of rooms) if (r.floor === floor) for (const i of r.cells) tint.set(i, USES[r.use].color);
     for (let i = 0; i < w * h; i++) {
-      const x = i % w;
-      const y = Math.floor(i / w);
-      const cx = -w / 2 + x + 0.5;
-      const cz = -h / 2 + y + 0.5;
-      if (buffet.has(i)) k.box(0.96, 0.012, 0.96, (x + y) % 2 ? '#f2d6a2' : '#ecc98b', cx, 0, cz);
-      const res = reservedCell(w, h, floor, i);
-      if (res === 'door') {
-        k.box(0.9, 0.012, 0.9, '#3fa7a0', cx, 0, cz);
-        k.box(0.5, 0.01, 0.2, P.white, cx, 0.012, cz + 0.2);
-      }
-      if (res === 'stairs') for (let s = 0; s < 4; s++) k.box(0.9, 0.06 + s * 0.06, 0.22, P.wood, cx, 0, cz - 0.35 + s * 0.23);
+      const [x, z] = this.at((i % w) + 0.5, Math.floor(i / w) + 0.5);
+      const c = new THREE.Color(tint.get(i) ?? '#efe3cb');
+      if (((i % w) + Math.floor(i / w)) % 2) c.offsetHSL(0, 0, -0.025);
+      k.box(1, 0.02, 1, `#${c.getHexString()}`, x, -0.02, z);
     }
+    // Outer walls: lower at the front so you can see in, with the front door left open.
+    const door = floor === 0 ? doorColumn(int, w) : -1;
+    const [left, back] = this.at(0, 0);
+    k.box(w + T * 2, WALL, T, '#fff4e2', 0, 0, back - T / 2);
+    for (const s of [-1, 1]) k.box(T, WALL, h, '#fff4e2', s * (w / 2 + T / 2), 0, 0);
+    for (let x = 0; x < w; x++) if (x !== door) k.box(1, 0.16, T, '#fff4e2', left + x + 0.5, 0, h / 2 + T / 2);
+    // Windows along the back and sides.
+    for (let x = 0; x < w; x++) k.box(0.5, 0.18, 0.02, '#8fd0ea', left + x + 0.5, 0.16, back + 0.005);
+    for (let y = 0; y < h; y++) for (const s of [-1, 1]) k.box(0.02, 0.18, 0.5, '#8fd0ea', s * (w / 2 - 0.005), 0.16, back + y + 0.5);
+    if (door >= 0) {
+      k.box(0.86, 0.015, 0.5, '#3fa7a0', left + door + 0.5, 0, h / 2 - 0.25);
+      for (const s of [-0.48, 0.48]) k.box(0.08, 0.6, 0.12, '#3fa7a0', left + door + 0.5 + s, 0, h / 2 + 0.03);
+    }
+    const doors = new Set(fl.doors);
+    for (const e of fl.walls) {
+      const i = edgeInfo(w, h, e);
+      const [x, z] = this.at(i.x, i.y);
+      const cx = i.vertical ? x : x + 0.5;
+      const cz = i.vertical ? z + 0.5 : z;
+      const bar = (len: number, y: number, hh: number, col: string, off = 0, t = T) =>
+        i.vertical ? k.box(t, hh, len, col, cx, y, cz + off) : k.box(len, hh, t, col, cx + off, y, cz);
+      if (doors.has(e)) {
+        for (const s of [-0.41, 0.41]) bar(0.18 + T, 0, WALL, '#fffaf0', s);
+        for (const s of [-0.3, 0.3]) bar(0.05, 0, WALL + 0.04, '#b9693f', s, T + 0.05);
+        bar(0.56, 0, 0.012, '#b9693f');
+      } else {
+        bar(1 + T, 0, WALL, '#fffaf0');
+        bar(1 + T, WALL, 0.02, '#d9b48a');
+      }
+    }
+    const s = stairsCell(int);
+    const [sx, sz] = this.at((s % w) + 0.5, Math.floor(s / w) + 0.5);
+    for (let n = 0; n < 5; n++) k.box(0.84, 0.07 + n * 0.08, 0.18, n % 2 ? P.wood : P.woodLight, sx, 0, sz + 0.36 - n * 0.18);
+    for (const it of fl.items) k.g.add(this.placed(it));
+    const all = mergeByMaterial(k.g);
+    all.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
+    });
+    this.content.add(all);
     const lines: number[] = [];
-    for (let x = 0; x <= w; x++) lines.push(-w / 2 + x, 0.015, -h / 2, -w / 2 + x, 0.015, h / 2);
-    for (let y = 0; y <= h; y++) lines.push(-w / 2, 0.015, -h / 2 + y, w / 2, 0.015, -h / 2 + y);
-    const grid = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)), new THREE.LineBasicMaterial({ color: '#b8a888', transparent: true, opacity: 0.6 }));
-    this.content.add(mergeByMaterial(k.g), grid);
-    for (const p of int.pieces) if (p.floor === floor) this.content.add(this.placed(p));
+    for (let x = 1; x < w; x++) lines.push(left + x, 0.006, back, left + x, 0.006, -back);
+    for (let y = 1; y < h; y++) lines.push(left, 0.006, back + y, -left, 0.006, back + y);
+    this.content.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)), new THREE.LineBasicMaterial({ color: '#9b8a66', transparent: true, opacity: 0.35 })));
+    if (picked && picked.floor === floor) this.content.add(...picked.cells.map((i) => this.tile(i, this.mats.pick)));
+    this.fit();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.render();
+  }
+
+  private placed(it: Item): THREE.Group {
+    const m = itemModel(it.kind);
+    const [x, z] = this.at(it.x + 0.5, it.y + 0.5);
+    m.position.set(x, 0, z);
+    m.rotation.y = (-it.rot * Math.PI) / 2;
+    return m;
+  }
+
+  private tile(i: number, mat: THREE.Material): THREE.Mesh {
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.98).rotateX(-Math.PI / 2), mat);
+    const [x, z] = this.at((i % this.w) + 0.5, Math.floor(i / this.w) + 0.5);
+    q.position.set(x, 0.02, z);
+    return q;
+  }
+
+  /** What a tap would do, green if it can, red if not; null hides it. */
+  setGhost(g: Ghost | null): void {
+    this.clear(this.ghost);
+    if (g) {
+      const mat = this.mats[g.ok ? 'ok' : 'bad'];
+      for (const i of g.cells ?? []) this.ghost.add(this.tile(i, mat));
+      for (const e of g.edges ?? []) {
+        const i = edgeInfo(this.w, this.h, e);
+        const [x, z] = this.at(i.x, i.y);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(i.vertical ? 0.16 : 1.05, WALL + 0.06, i.vertical ? 1.05 : 0.16), mat);
+        b.position.set(i.vertical ? x : x + 0.5, WALL / 2, i.vertical ? z + 0.5 : z);
+        this.ghost.add(b);
+      }
+      if (g.item) {
+        const m = this.placed(g.item);
+        m.traverse((o) => {
+          if (o instanceof THREE.Mesh) o.material = mat;
+        });
+        this.ghost.add(m, this.tile(g.item.y * this.w + g.item.x, mat));
+      }
+    }
+    this.render();
+  }
+
+  private clear(g: THREE.Group): void {
+    for (const c of [...g.children]) {
+      c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      g.remove(c);
+    }
+  }
+
+  /** The spot on the floor under a screen point, in tiles; may be outside the walls. */
+  pointAt(clientX: number, clientY: number): { x: number; y: number } | null {
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), this.camera);
+    const p = new THREE.Vector3();
+    return this.ray.ray.intersectPlane(this.plane, p) ? { x: p.x + this.w / 2, y: p.z + this.h / 2 } : null;
+  }
+
+  /** Where a spot on the floor is on the canvas, in pixels. */
+  screenOf(x: number, y: number): { x: number; y: number } {
+    const [wx, wz] = this.at(x, y);
+    const v = new THREE.Vector3(wx, 0.1, wz).project(this.camera);
+    return { x: ((v.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - v.y) / 2) * this.canvas.clientHeight };
+  }
+
+  /** Pixels a tile takes on screen, for sizing labels. */
+  get tilePx(): number {
+    return this.canvas.clientWidth / (this.camera.right - this.camera.left);
+  }
+
+  zoomBy(f: number): void {
+    this.zoom = Math.max(1, Math.min(4, this.zoom * f));
+    if (this.zoom === 1) this.pan = { x: 0, y: 0 };
     this.fit();
     this.render();
   }
 
-  private placed(p: Piece): THREE.Object3D {
-    const m = mergeByMaterial(pieceModel(p.kind));
-    const s = pieceSize(p);
-    m.position.set(-this.w / 2 + p.x + s.w / 2, 0, -this.h / 2 + p.y + s.h / 2);
-    m.rotation.y = p.rot ? -Math.PI / 2 : 0;
-    m.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
-    });
-    return m;
-  }
-
-  /** A see-through ghost of a piece at a spot, green if it fits, red if not; null hides it. */
-  setGhost(p: { kind: PieceKind; x: number; y: number; rot: 0 | 1 } | null, ok: boolean, cells: number[] = []): void {
-    for (const c of [...this.ghost.children]) this.ghost.remove(c);
-    if (p) {
-      const m = pieceModel(p.kind);
-      m.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.material = this.ghostMats[ok ? 'ok' : 'bad'];
-      });
-      const s = pieceSize(p);
-      m.position.set(-this.w / 2 + p.x + s.w / 2, 0.02, -this.h / 2 + p.y + s.h / 2);
-      m.rotation.y = p.rot ? -Math.PI / 2 : 0;
-      this.ghost.add(m);
-    }
-    for (const i of cells) {
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.94).rotateX(-Math.PI / 2), this.ghostMats[ok ? 'ok' : 'bad']);
-      q.position.set(-this.w / 2 + (i % this.w) + 0.5, 0.03, -this.h / 2 + Math.floor(i / this.w) + 0.5);
-      this.ghost.add(q);
-    }
+  panBy(dx: number, dy: number): void {
+    if (this.zoom === 1) return;
+    this.pan.x -= dx / this.tilePx;
+    this.pan.y += dy / this.tilePx;
+    this.fit();
     this.render();
   }
 
-  /** The floor cell under a screen point, or null. */
-  cellAt(clientX: number, clientY: number): { x: number; y: number } | null {
-    const r = this.canvas.getBoundingClientRect();
-    this.ray.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), this.camera);
-    const p = new THREE.Vector3();
-    if (!this.ray.ray.intersectPlane(this.plane, p)) return null;
-    const x = Math.floor(p.x + this.w / 2);
-    const y = Math.floor(p.z + this.h / 2);
-    return x >= 0 && y >= 0 && x < this.w && y < this.h ? { x, y } : null;
+  resetView(): void {
+    this.zoom = 1;
+    this.pan = { x: 0, y: 0 };
   }
 
   resize(): void {
-    const r = this.canvas.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    this.renderer.setSize(r.width, r.height, false);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
     this.fit();
     this.render();
   }
 
   private fit(): void {
-    const r = this.canvas.getBoundingClientRect();
-    const aspect = r.width && r.height ? r.width / r.height : 1.4;
-    // Looking from the front, a little to the right, steeply down.
-    this.camera.position.set(this.w * 0.35, 14, 10 + this.h * 0.2);
-    this.camera.lookAt(0, 0, 0.3);
+    const { clientWidth: cw, clientHeight: ch } = this.canvas;
+    const aspect = cw && ch ? cw / ch : 1.4;
+    // From the front, steeply down: walls read as walls and tiles stay easy to hit.
+    this.camera.position.set(0, 30, 13);
+    this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
-    // Fit the floor's corners (and the tops of the walls) in view at any aspect, phone or wide.
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    const v = new THREE.Vector3();
-    for (const x of [-this.w / 2, this.w / 2])
-      for (const z of [-this.h / 2, this.h / 2])
-        for (const y of [0, 0.5]) {
-          v.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
-          x0 = Math.min(x0, v.x);
-          x1 = Math.max(x1, v.x);
-          y0 = Math.min(y0, v.y);
-          y1 = Math.max(y1, v.y);
-        }
-    const pad = 0.4;
-    const cx = (x0 + x1) / 2;
-    const cy = (y0 + y1) / 2;
-    const half = Math.max((y1 - y0) / 2, (x1 - x0) / 2 / aspect) + pad;
-    this.camera.left = cx - half * aspect;
-    this.camera.right = cx + half * aspect;
-    this.camera.top = cy + half;
-    this.camera.bottom = cy - half;
+    const tilt = 30 / Math.hypot(30, 13);
+    const half = Math.max((this.h * tilt) / 2 + 0.5, (this.w / 2 + 0.5) / aspect) / this.zoom;
+    const lim = { x: this.w / 2, y: (this.h * tilt) / 2 };
+    this.pan.x = Math.max(-lim.x, Math.min(lim.x, this.pan.x));
+    this.pan.y = Math.max(-lim.y, Math.min(lim.y, this.pan.y));
+    this.camera.left = this.pan.x - half * aspect;
+    this.camera.right = this.pan.x + half * aspect;
+    this.camera.top = this.pan.y + half + 0.1;
+    this.camera.bottom = this.pan.y - half + 0.1;
     this.camera.updateProjectionMatrix();
   }
 
+  private queued = 0;
+  /** Draw on the next frame: many pointer moves make one picture. */
   render(): void {
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  dispose(): void {
-    this.renderer.dispose();
+    if (this.queued) return;
+    this.queued = requestAnimationFrame(() => {
+      this.queued = 0;
+      this.renderer.render(this.scene, this.camera);
+      this.onDraw();
+    });
   }
 }
-

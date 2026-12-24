@@ -128,6 +128,11 @@ export type Speed = 0 | 1 | 2 | 4;
 const ICONS: Record<TrayItem, string> = {
   mainBuilding: '<svg viewBox="0 0 32 32"><rect x="4" y="9" width="24" height="19" fill="#fff4e2"/><rect x="3" y="6" width="26" height="4" fill="#e0704f"/><rect x="7" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="7" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="20" width="4" height="8" fill="#3fa7a0"/></svg>',
   hotelRooms: '',
+  hotelComfort: '',
+  hotelSuperior: '',
+  hotelSuite: '',
+  lobbyBar: '',
+  hotelLounge: '',
   lobbyDesk: '',
   buffetHall: '',
   restrooms: '',
