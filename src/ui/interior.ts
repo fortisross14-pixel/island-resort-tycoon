@@ -1,5 +1,6 @@
 import {
   CLASSES,
+  comfortOf,
   DOOR_COST,
   FLOOR_TILE,
   ITEMS,
@@ -39,6 +40,8 @@ import {
   type Side,
   type Use,
 } from '../sim/mainBuilding';
+import type { GuestType } from '../sim/sim';
+import { pickFit } from './fitView';
 import { NODES } from '../sim/research';
 import { PRICE_STEPS, type PriceStep } from '../sim/needs';
 import { InteriorScene } from '../render/interiorScene';
@@ -72,6 +75,8 @@ export interface InteriorView {
   roomsInUse: number;
   has(topic: string): boolean;
   wings: WingInfo[];
+  /** Who a class of bedroom suits, and why. */
+  fit(cls: number): string;
 }
 
 type Tool = { t: 'look' } | { t: 'wall' } | { t: 'unwall' } | { t: 'door' } | { t: 'stairs' } | { t: 'room'; use: Use } | { t: 'item'; kind: ItemKind } | { t: 'take' };
@@ -233,6 +238,11 @@ export class InteriorEditor {
     if (!b || !v) return;
     const d = b.dataset;
     if ('close' in d) return this.close();
+    if (d.fit) {
+      pickFit(d.fit as GuestType);
+      this.q('[data-card]').innerHTML = this.cardHtml();
+      return;
+    }
     if ('undo' in d) return this.undo();
     if (d.zoom) return this.scene?.zoomBy(Number(d.zoom));
     if (d.floor) {
@@ -644,20 +654,18 @@ export class InteriorEditor {
     const bed = r.use === 'bedroom';
     const c = CLASSES[r.cls - 1];
     const next = bed ? CLASSES[r.cls] : undefined;
-    const todo = next ? [r.area < next.area ? `${next.area} tiles` : '', !r.items.some((i) => i.kind === 'bath') ? 'a Bathroom' : '', r.comfort < next.comfort ? `comfort ${next.comfort}` : ''].filter(Boolean) : [];
-    const notes = [
-      r.windows ? '☀️ Daylight' : bed ? '🌑 No window' : '',
-      r.noisy && bed ? '🔊 Noisy next door −1' : '',
-      r.passage && bed ? '🚶 Guests walk through −2' : '',
-    ].filter(Boolean);
+    const todo = next ? [r.area < next.area ? `${next.area} tiles` : '', !r.items.some((i) => i.kind === 'bath') ? 'a Bathroom' : '', r.comfort < next.comfort ? `${next.comfort - r.comfort} more comfort` : ''].filter(Boolean) : [];
+    const parts = bed ? comfortOf(r) : [];
+    const notes = bed ? (r.windows ? [] : ['🌑 No window']) : r.windows ? ['☀️ Daylight'] : [];
     return `${head(bed ? `${c.name} Bedroom` : d.name, `${r.area} tiles${bed ? ` · comfort ${r.comfort}` : r.works && r.units > 1 ? ` · ${r.units}${r.use === 'restroom' ? ' stalls' : ' at a time'}` : ''}`)}
-      ${r.works ? `<p class="int-stars">${'★'.repeat(Math.round(r.quality))}<i>${'★'.repeat((bed ? 4 : 5) - Math.round(r.quality))}</i></p>` : `<p class="int-warn">⚠ ${r.why}</p>`}
-      ${bed && r.works ? `<p class="int-sub">Suits: ${c.suits}</p>` : ''}
+      ${r.works ? `<p class="int-stars">${(bed ? '◆' : '★').repeat(Math.round(r.quality))}<i>${(bed ? '◆' : '★').repeat((bed ? 4 : 5) - Math.round(r.quality))}</i></p>` : `<p class="int-warn">⚠ ${r.why}</p>`}
       ${next && r.works ? `<p class="int-next">${next.name} needs ${todo.join(', ') || 'a little more'}</p>` : ''}
+      ${parts.length ? `<div class="why">${parts.map((p) => `<span class="${p.points > 0 ? 'ok' : 'no'}">${p.text} <b>${p.points > 0 ? '+' : '−'}${Math.abs(p.points)}</b></span>`).join('')}</div>` : ''}
       ${notes.length ? `<p class="int-notes">${notes.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
       ${wing?.prices.length ? `<div class="bprices">${PRICE_STEPS.map((p, i) => `<button data-price="${i}" data-wing="${wing.id}" class="${i === wing.price ? 'on' : ''}">${p.label}<b>${wing.prices[i]}</b></button>`).join('')}</div>` : ''}
       ${wing?.line ? `<p class="int-sub">${wing.line}</p>` : ''}
-      <div class="int-acts"><button data-furnish>${next && r.works ? `Upgrade to ${CLASSES[Math.min(3, Math.max(this.level - 1, r.cls))].name}` : 'Furnish for me'}</button><button data-moreitems>Add furniture</button><button data-clear>Empty room</button></div>`;
+      <div class="int-acts"><button data-furnish>${next && r.works ? `Upgrade to ${CLASSES[Math.min(3, Math.max(this.level - 1, r.cls))].name}` : 'Furnish for me'}</button><button data-moreitems>Add furniture</button><button data-clear>Empty room</button></div>
+      ${bed && r.works ? v.fit(r.cls) : ''}`;
   }
 
   // ---------- room name tags ----------
@@ -665,7 +673,7 @@ export class InteriorEditor {
   private labels(): void {
     this.q('[data-labels]').innerHTML = this.rooms
       .filter((r) => r.floor === this.floor && r.use !== 'hall')
-      .map((r) => `<span data-l="${r.cells[0]}" class="${r.works ? '' : 'bad'}">${r.works ? `${USE_ICON[r.use]}<b>${'★'.repeat(Math.round(r.quality))}</b>` : `⚠ <b>${r.why}</b>`}</span>`)
+      .map((r) => `<span data-l="${r.cells[0]}" class="${r.works ? '' : 'bad'}">${r.works ? `${USE_ICON[r.use]}<b>${(r.use === 'bedroom' ? '◆' : '★').repeat(Math.round(r.quality))}</b>` : `⚠ <b>${r.why}</b>`}</span>`)
       .join('');
   }
 

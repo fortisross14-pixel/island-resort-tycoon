@@ -4,7 +4,10 @@ import { MAINTENANCE_EFFECT, MAINTENANCE_LEVELS, MAINTENANCE_NAMES, type Mainten
 import { yearOf } from '../sim/calendar';
 import { BUILDINGS, BUILDING_KINDS, CLASHES, DECOR_THEMES, PATH_COST, QUALITY_NAMES, RATING_CATEGORIES, RATING_NAMES, THEME_NAMES, type BuildingKind, type DecorTheme, type RatingCategory } from '../sim/buildings';
 import { nodeFor } from '../sim/research';
-import { WISHES, type Wish } from '../sim/match';
+import { WISHES, verdictOf, type Match, type Wish } from '../sim/match';
+import { PLURAL, meantFor } from '../sim/fit';
+import { ROOM_BASE_RATE } from '../sim/needs';
+import { VERDICTS, className, classStars, guideHtml, notesHtml } from './fitView';
 import type { Branch, NodeStatus, ResearchNode } from '../sim/research';
 import { LIKES } from '../sim/ratings';
 import { tabsHtml, treeHtml } from './researchTree';
@@ -73,6 +76,9 @@ export interface HudHandlers {
   onTab(tab: Tab): void;
   onGuestDown(id: number, e: PointerEvent): void;
   onAutoAssign(): void;
+  /** The room offered to the picked party: look at the next one, or check them in. */
+  onOfferStep(dir: 1 | -1): void;
+  onOfferTake(): void;
   /** A party in the Staying list was tapped. */
   onSelectStaying(id: number): void;
   onResearch(id: string): void;
@@ -389,7 +395,8 @@ export class Hud {
             <div class="guest-cards" data-guest-cards></div>
             <p class="empty" data-empty>No one is waiting.</p>
           </div>
-          <h4 class="list-head">Staying <small data-staycount></small></h4>
+          <div class="rfit" data-offer hidden></div>
+          <h4 class="list-head"><button class="stay-toggle" data-staytoggle>Staying <small data-staycount></small></button><button class="guide-btn" data-guide>What guests want</button></h4>
           <div class="staying" data-staying role="list"></div>
         </div>
         <div class="pane" data-pane="plan" hidden>
@@ -456,6 +463,14 @@ export class Hud {
       h.onSpeed(next);
     });
     q('[data-auto]').addEventListener('click', () => h.onAutoAssign());
+    q('[data-guide]').addEventListener('click', () => (this.infoPop.hidden || !this.infoPop.classList.contains('wide') ? this.showGuide() : this.hideInfo()));
+    q('[data-staytoggle]').addEventListener('click', () => this.guestPane.classList.toggle('show-staying'));
+    q('[data-offer]').addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const step = t.closest<HTMLElement>('[data-offerstep]');
+      if (step) h.onOfferStep(Number(step.dataset.offerstep) as 1 | -1);
+      if (t.closest('[data-offertake]')) h.onOfferTake();
+    });
     for (const b of root.querySelectorAll<HTMLElement>('[data-bview]'))
       b.addEventListener('click', () => this.setBusinessView(b.dataset.bview as BusinessView));
     this.bindPeople(h);
@@ -509,7 +524,7 @@ export class Hud {
     });
     document.addEventListener('pointerdown', (e) => {
       const t = e.target as HTMLElement;
-      if (!this.infoPop.hidden && !t.closest('[data-infopop]') && !t.closest('.card .i')) this.hideInfo();
+      if (!this.infoPop.hidden && !t.closest('[data-infopop]') && !t.closest('.card .i') && !t.closest('[data-guide]')) this.hideInfo();
       const sky = this.root.querySelector<HTMLElement>('[data-skypop]')!;
       if (!sky.hidden && !t.closest('[data-skypop]') && !t.closest('[data-sky]')) sky.hidden = true;
       if (!this.menuPop.hidden && !t.closest('[data-menupop]') && !t.closest('[data-menu]')) this.toggleMenu(false);
@@ -713,6 +728,7 @@ export class Hud {
   private showInfo(item: TrayItem): void {
     this.infoFor = item;
     const p = this.infoPop;
+    p.classList.remove('wide');
     let html: string;
     if (item === 'path') html = `<b>Footpath</b><p>Drag from an existing path. Guests walk on paths, and every building must touch one.</p><dl><dt>Cost</dt><dd>${UI.coin}${PATH_COST} a tile</dd></dl>`;
     else if (item === 'land') html = `<b>Buy land</b><p>Tap a plot next to your land. Bigger plots cost more, and each one costs more than the last.</p>`;
@@ -725,7 +741,7 @@ export class Hud {
       const lock = this.cards.get(item)?.dataset.lock;
       const node = nodeFor(item);
       html = `<b>${d.name}</b><p>${d.blurb}${d.coast ? '. Must touch the shore.' : '.'}</p>
-        <dl><dt>Class</dt><dd>${QUALITY_NAMES[d.quality]}</dd><dt>Size</dt><dd>${d.w} × ${d.h}</dd>
+        <dl>${d.family === 'rooms' && !d.component && item !== 'mainBuilding' ? `<dt>Class</dt><dd>${className(d.quality)} ${classStars(d.quality)}</dd><dt>Meant for</dt><dd>${meantFor(item).map((t) => PLURAL[t]).join(', ')}</dd><dt>Earns</dt><dd>${UI.coin}${ROOM_BASE_RATE[d.quality]} a night</dd>` : `<dt>Class</dt><dd>${QUALITY_NAMES[d.quality]}</dd>`}<dt>Size</dt><dd>${d.w} × ${d.h}</dd>
         <dt>Cost</dt><dd>${UI.coin}${fmt(d.cost)}</dd><dt>Upkeep</dt><dd>${UI.coin}${d.upkeep} a day</dd></dl>
         ${lock ? `<p class="locked">${UI.lock} ${lock}${node ? ` (${node.cost} points)` : ''}</p>` : ''}`;
     }
@@ -753,6 +769,7 @@ export class Hud {
 
   private hideInfo(): void {
     this.infoPop.hidden = true;
+    this.infoPop.classList.remove('wide');
     this.infoFor = null;
   }
 
@@ -809,6 +826,37 @@ export class Hud {
     for (const [gid, el] of this.guestEls) el.classList.toggle('active', gid === id);
   }
 
+  /** The picked party: what they want, and the best free room for them with its reasons. */
+  setOffer(g: Guest | null, o: { name: string; tier: number; match: Match; at: number; of: number } | null): void {
+    const el = this.guestPane.querySelector<HTMLElement>('[data-offer]')!;
+    el.hidden = !g;
+    // While someone waits, the sheet stays short so the rooms show above it.
+    this.guestPane.classList.toggle('offering', !!g);
+    if (!g) return;
+    const def = GUEST_TYPES[g.type];
+    const want = `<p class="want"><b>${def.name}</b> wants a ${className(def.tier)}${classStars(def.tier)} up to ${UI.coin}${g.budget} · ${g.wishes.map((w) => WISHES[w].label).join(' · ')}</p>`;
+    const v = o ? verdictOf(o.match.score) : 'poor';
+    el.innerHTML = o
+      ? `${want}<div class="rfit-room">
+          <div class="rfit-head"><b>${o.name}</b><span class="verdict ${v}">${VERDICTS[v].icon} ${VERDICTS[v].name} ${o.match.score}</span></div>
+          ${notesHtml(o.match.notes)}
+        </div>
+        <div class="rfit-acts">${o.of > 1 ? `<button data-offerstep="-1" aria-label="Better room">‹</button><span>${o.at === 0 ? 'Best' : o.at + 1} of ${o.of}</span><button data-offerstep="1" aria-label="Next room">›</button>` : ''}<button class="take" data-offertake>Check in</button></div>`
+      : `${want}<p class="want">No free rooms.</p>`;
+  }
+
+  /** Where the open sheet begins, in screen pixels: what's below it is covered. */
+  get sheetTop(): number {
+    return this.sheet.getBoundingClientRect().top;
+  }
+
+  private showGuide(): void {
+    this.infoFor = null;
+    this.infoPop.innerHTML = `<button class="x" data-close aria-label="Close">${UI.close}</button>${guideHtml()}`;
+    this.infoPop.classList.add('wide');
+    this.infoPop.hidden = false;
+  }
+
   private guestCard(g: Guest): HTMLElement {
     const def = GUEST_TYPES[g.type];
     const b = document.createElement('button');
@@ -816,7 +864,7 @@ export class Hud {
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><b class="gname">${def.name}</b><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
     const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);

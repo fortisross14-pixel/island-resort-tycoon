@@ -144,7 +144,7 @@ describe('the night', () => {
     sim.setRoomRate(1, 4);
     const steep = sim.match(g, room);
     expect(steep.score).toBeLessThan(cheap.score);
-    expect(steep.notes).toContainEqual({ ok: false, text: 'Too pricey for us' });
+    expect(steep.notes).toContainEqual(expect.objectContaining({ ok: false, text: 'Too pricey for us' }));
   });
 
   it('keeps reviews, room rates and a pending night through a snapshot', () => {

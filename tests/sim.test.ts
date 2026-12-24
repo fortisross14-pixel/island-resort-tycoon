@@ -250,11 +250,11 @@ describe('check-in (M3)', () => {
       matchScore(sim.paths, w, backpacker, farRoom).score,
     );
     const snacker = { tier: 1, wishes: ['snacks' as const] };
-    expect(matchScore(sim.paths, w, snacker, farRoom).notes).toContainEqual({ ok: true, text: 'Snack Bar close by' });
+    expect(matchScore(sim.paths, w, snacker, farRoom).notes).toContainEqual(expect.objectContaining({ ok: true, text: 'Snack Bar close by' }));
     // Couples expect a nicer room than Basic Rooms, and want quiet away from the snack bar.
     const couple = matchScore(sim.paths, w, { tier: 2, wishes: ['quiet'] }, farRoom);
-    expect(couple.notes).toContainEqual({ ok: false, text: 'Hoped for a nicer room' });
-    expect(couple.notes).toContainEqual({ ok: false, text: 'Too close to the kitchens' });
+    expect(couple.notes).toContainEqual(expect.objectContaining({ ok: false, text: 'Hoped for a nicer room' }));
+    expect(couple.notes).toContainEqual(expect.objectContaining({ ok: false, text: 'Too close to the kitchens' }));
   });
 
   it('hand placement beats auto check-in by the auto penalty', () => {

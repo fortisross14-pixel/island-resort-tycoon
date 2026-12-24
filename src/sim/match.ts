@@ -41,6 +41,26 @@ export const AUTO_PENALTY = 10;
 export interface MatchNote {
   ok: boolean;
   text: string;
+  /** What it adds to (or takes off) the score. */
+  points: number;
+}
+
+/** Where every match starts, before its notes. */
+export const MATCH_BASE = 60;
+export const WISH_MET = 15;
+export const WISH_UNMET = -10;
+
+/** One name for each level of room, everywhere in the game. */
+export const ROOM_CLASSES: Record<number, string> = { 1: 'Simple', 2: 'Comfort', 3: 'Superior', 4: 'Suite' };
+
+export type Verdict = 'great' | 'ok' | 'poor';
+export function verdictOf(score: number): Verdict {
+  return score >= 70 ? 'great' : score >= 45 ? 'ok' : 'poor';
+}
+
+/** Add the notes up. Every point in a score has a note, so players can check the sum. */
+export function sumNotes(notes: MatchNote[]): number {
+  return Math.max(0, Math.min(100, notes.reduce((n, x) => n + x.points, MATCH_BASE)));
 }
 
 export interface Match {
@@ -120,33 +140,26 @@ export function wishMet(paths: PathGraph, world: World, room: Building, wish: Wi
  */
 export function matchScore(paths: PathGraph, world: World, guest: Matchable, room: Building, rate?: number): Match {
   const notes: MatchNote[] = [];
-  let score = 60;
   const tier = roomTier(room.kind);
   const gap = guest.tier - tier;
   if (gap > 0) {
-    score -= 12 * gap;
-    notes.push({ ok: false, text: 'Hoped for a nicer room' });
+    notes.push({ ok: false, text: 'Hoped for a nicer room', points: -12 * gap });
   } else if (gap === 0) {
-    score += 10;
-    notes.push({ ok: true, text: 'Fits the budget' });
+    notes.push({ ok: true, text: 'Right class of room', points: 10 });
   } else {
     // Over-housing is fine for the guest but costs you money (M5: they pay their own rate).
-    score += 10;
-    notes.push({ ok: true, text: 'A treat for the budget' });
+    notes.push({ ok: true, text: 'Nicer than they expect', points: 10 });
   }
   if (rate !== undefined && guest.budget !== undefined) {
     if (rate > guest.budget) {
-      score -= 15;
-      notes.push({ ok: false, text: 'Too pricey for us' });
+      notes.push({ ok: false, text: 'Too pricey for us', points: -15 });
     } else if (rate <= guest.budget * 0.7) {
-      score += 5;
-      notes.push({ ok: true, text: 'Great value' });
+      notes.push({ ok: true, text: 'Great value', points: 5 });
     }
   }
   for (const w of guest.wishes) {
     const met = wishMet(paths, world, room, w);
-    score += met ? 15 : -10;
-    notes.push({ ok: met, text: met ? WISHES[w].met : WISHES[w].unmet });
+    notes.push({ ok: met, text: met ? WISHES[w].met : WISHES[w].unmet, points: met ? WISH_MET : WISH_UNMET });
   }
-  return { score: Math.max(0, Math.min(100, score)), notes };
+  return { score: sumNotes(notes), notes };
 }

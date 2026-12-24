@@ -52,7 +52,7 @@ describe('stacked floors (Pass 1)', () => {
     expect(sim.needsElevator(b())).toBe(true);
     const guest = { tier: 1, wishes: [], budget: 60 } as never;
     const without = sim.match(guest, b());
-    expect(without.notes).toContainEqual({ ok: false, text: 'So many stairs!' });
+    expect(without.notes).toContainEqual(expect.objectContaining({ ok: false, text: 'So many stairs!' }));
     const before = w.money;
     expect(w.addElevator(id).ok).toBe(true);
     expect(w.money).toBe(before - ELEVATOR_COST);

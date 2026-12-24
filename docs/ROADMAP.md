@@ -467,3 +467,15 @@ totally editable (walls first, then rooms inside).
       of each other.
 - [x] **Campaign.** Hawaii, with two new islands and six missions; The Grand Hotel on Twin Palms;
       twists; a free research topic with each mission's first medal; a "next up" pointer.
+
+## Pass 11 — Why a room fits ✅
+
+Feedback: it wasn't clear why some rooms are better, or better for some guests.
+
+- [x] **Scores that add up.** Every match is 60 plus the points it shows, with no silent bonuses
+      (`match.ts`). One name per room class everywhere, with ◆ for class and ★ for spots and ratings.
+- [x] **Checking in.** The picked party says what it wants; the sheet offers its best free room with
+      the reasons, steps through the others, and checks in. Pointing at a room says the same.
+- [x] **Every room explains itself.** Who it's best for, why for each kind of guest, and the three
+      changes that would help most (`fit.ts`), in the room panel and the Main Building editor.
+- [x] **What guests want.** One table in the Guests tab: class, budget and wishes per kind.

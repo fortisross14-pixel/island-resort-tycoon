@@ -40,6 +40,8 @@ import { monthName, monthYear } from './sim/calendar';
 import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
+import { VERDICTS, fitHtml } from './ui/fitView';
+import { verdictOf, type Match } from './sim/match';
 import { HOTEL_KINDS, MAIN_MIN, SHELL_TILE } from './sim/mainBuilding';
 import { priceOf, type PriceStep } from './sim/needs';
 
@@ -161,6 +163,8 @@ export class Game {
   private coachBase = { paths: 0, arrived: false, checkedIn: 0, night: false };
   /** The arrival card being placed (dragged, or tapped then a room tapped). */
   private selectedGuest: number | null = null;
+  /** Which free room is on offer to them, best first. */
+  private offerAt = 0;
   private cardDrag: { id: number; sx: number; sy: number; moved: boolean } | null = null;
   private hud: Hud;
   private tool: Tool = { type: 'none' };
@@ -264,7 +268,9 @@ export class Game {
       onSpeed: (sp) => this.setSpeed(sp),
       onTab: (tab) => this.setTab(tab),
       onGuestDown: (id, e) => this.onGuestDown(id, e),
-      onSelectStaying: (id) => this.selectGuest(id),
+      onSelectStaying: (id) => this.panel.showGuest(id),
+      onOfferStep: (dir) => this.stepOffer(dir),
+      onOfferTake: () => this.takeOffer(),
       onStaffOverMap: (id, x, y) => this.staffOverMap(id, x, y),
       onStaffDropMap: (id, x, y) => this.staffDropMap(id, x, y),
       onAutoAssign: () => this.autoAssign(),
@@ -753,6 +759,7 @@ export class Game {
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
       const first = this.sim.queue[0];
       if (this.selectedGuest === null && first) this.selectGuest(first.id);
+      this.revealOffer();
       this.hud.setHint(this.sim.queue.length ? GUEST_HINT : '');
     } else {
       this.selectGuest(null);
@@ -763,11 +770,14 @@ export class Game {
   }
 
   selectGuest(id: number | null): void {
+    if (id !== this.selectedGuest) this.offerAt = 0;
     this.selectedGuest = id;
     this.hud.setSelectedGuest(id);
     this.guestView.setSelected(id);
-    if (id === null) this.view.clearRoomMarks();
-    else this.showRoomMarks();
+    if (id === null) {
+      this.view.clearRoomMarks();
+      this.hud.setOffer(null, null);
+    } else this.showRoomMarks();
     this.stage.requestRender();
   }
 
@@ -791,7 +801,7 @@ export class Game {
   }
 
   private markTone(score: number): HighlightTone {
-    return score >= 70 ? 'ok' : score >= 45 ? 'warn' : 'bad';
+    return { great: 'ok', ok: 'warn', poor: 'bad' }[verdictOf(score)] as HighlightTone;
   }
 
   /** Light up every room with how well it suits the selected party. */
@@ -806,10 +816,63 @@ export class Game {
       if (!this.sim.hasVacancy(room)) marks.push({ id: b.id, tone: 'info', label: 'Full', floors: b.floors });
       else {
         const { score } = this.sim.match(g, room);
-        marks.push({ id: b.id, tone: this.markTone(score), label: String(score), floors: b.floors });
+        marks.push({ id: b.id, tone: this.markTone(score), label: `${VERDICTS[verdictOf(score)].icon} ${score}`, floors: b.floors });
       }
     }
     this.view.showRoomMarks(marks);
+    this.showOffer();
+  }
+
+  /** Free rooms for the picked party, best first; alike rooms count once. */
+  private offers(): Array<{ room: Building; match: Match }> {
+    const g = this.selectedGuest !== null ? this.sim.guest(this.selectedGuest) : undefined;
+    if (!g || !this.sim.queue.includes(g)) return [];
+    const seen = new Set<string>();
+    return this.world.buildings
+      .filter((b) => this.sim.hasVacancy(b))
+      .map((room) => ({ room, match: this.sim.match(g, room) }))
+      .sort((a, b) => b.match.score - a.match.score)
+      .filter((o) => {
+        const key = `${o.room.kind}|${o.match.notes.map((n) => n.text + n.points).join()}`;
+        return !seen.has(key) && !!seen.add(key);
+      });
+  }
+
+  private showOffer(): void {
+    const g = this.selectedGuest !== null ? this.sim.guest(this.selectedGuest) : undefined;
+    const waiting = !!g && this.sim.queue.includes(g);
+    const all = this.offers();
+    this.offerAt = Math.max(0, Math.min(this.offerAt, all.length - 1));
+    const o = all[this.offerAt];
+    this.hud.setOffer(waiting ? g : null, o ? { name: BUILDINGS[o.room.kind].name, tier: this.sim.roomTier(o.room), match: o.match, at: this.offerAt, of: all.length } : null);
+    this.view.focusRoomMark(o ? (o.room.parentId ?? o.room.id) : null);
+  }
+
+  private stepOffer(dir: 1 | -1): void {
+    this.offerAt += dir;
+    this.showOffer();
+    this.revealOffer();
+  }
+
+  /** Slide the view over if the offered room is off screen or under the sheet. */
+  private revealOffer(): void {
+    const room = this.offers()[this.offerAt]?.room;
+    const b = room && (room.parentId !== undefined ? this.world.building(room.parentId) : room);
+    if (!b) return;
+    const r = this.world.rectOf(b);
+    const box = this.stage.canvas.getBoundingClientRect();
+    const v = new Vector3(r.x, this.view.floorOf(b), r.y).project(this.stage.camera);
+    const x = box.left + ((v.x + 1) / 2) * box.width;
+    const y = box.top + ((1 - v.y) / 2) * box.height;
+    const floor = this.hud.sheetTop;
+    if (x > box.left + 60 && x < box.right - 60 && y > box.top + 170 && y < floor - 20) return;
+    const to = this.pointAt(box.left + box.width / 2, (box.top + 100 + floor) / 2 + 30);
+    if (to) this.stage.glideTo(this.stage.target.x + r.x - to.x, this.stage.target.z + r.y - to.y);
+  }
+
+  private takeOffer(): void {
+    const o = this.offers()[this.offerAt];
+    if (o && this.selectedGuest !== null) this.tryCheckIn(this.selectedGuest, o.room.id);
   }
 
   /** Room under a screen point, if any. */
@@ -852,8 +915,22 @@ export class Game {
     if (!room) return this.hud.showChip('Drop on a room', 'info', e.clientX, e.clientY);
     if (!this.sim.hasVacancy(room)) return this.hud.showChip('Full', 'bad', e.clientX, e.clientY);
     const m = this.sim.match(g, room);
-    const notes = m.notes.map((n) => `${n.ok ? '✓' : '✗'} ${n.text}`).join('  ');
-    this.hud.showChip(`${m.score} · ${notes}`, this.markTone(m.score), e.clientX, e.clientY);
+    this.hud.showChip(this.matchText(m), this.markTone(m.score), e.clientX, e.clientY);
+  }
+
+  private matchText(m: Match): string {
+    const v = VERDICTS[verdictOf(m.score)];
+    return `${v.icon} ${v.name} ${m.score}: ${m.notes.map((n) => `${n.text} ${n.points > 0 ? '+' : '−'}${Math.abs(n.points)}`).join(' · ')}`;
+  }
+
+  /** Pointing at a room with a party picked says how it would suit them (mouse only). */
+  private hoverRoom(x: number, y: number): void {
+    const g = this.selectedGuest !== null ? this.sim.guest(this.selectedGuest) : undefined;
+    const room = g && this.sim.queue.includes(g) ? this.asRoom(this.buildingUnder(x, y)) : null;
+    if (!g || !room) return this.hud.hideChip();
+    if (!this.sim.hasVacancy(room)) return this.hud.showChip('Full', 'bad', x, y);
+    const m = this.sim.match(g, room);
+    this.hud.showChip(this.matchText(m), this.markTone(m.score), x, y);
   }
 
   private dropCard(e: PointerEvent, canvas: HTMLCanvasElement): void {
@@ -861,6 +938,7 @@ export class Game {
     this.cardDrag = null;
     this.hud.hideChip();
     this.view.focusRoomMark(null);
+    if (d && !d.moved) this.revealOffer();
     if (!d || !d.moved) return; // a tap: the card stays selected, tap a room next
     if (document.elementFromPoint(e.clientX, e.clientY) !== canvas) return;
     const room = this.roomAt(e.clientX, e.clientY);
@@ -873,8 +951,9 @@ export class Game {
       this.sfx.play('error');
       return this.hud.toast(r.reason);
     }
-    const verdict = r.score >= 70 ? 'Great match' : r.score >= 45 ? 'Checked in' : 'Poor match';
-    this.hud.toast(`${verdict} · ${r.score}`, r.score >= 45 ? 'good' : 'bad');
+    const v = verdictOf(r.score);
+    this.hud.hideChip();
+    this.hud.toast(`Checked in · ${VERDICTS[v].icon} ${VERDICTS[v].name} ${r.score}`, v === 'poor' ? 'bad' : 'good');
   }
 
   private autoAssign(): void {
@@ -1614,6 +1693,7 @@ export class Game {
     canvas.addEventListener('pointercancel', (e) => this.onUp(e, true));
     canvas.addEventListener('pointerleave', (e) => {
       if (e.pointerType === 'mouse' && !this.ptrs.size && this.tool.type !== 'none') this.view.hideGhost();
+      if (this.selectedGuest !== null && !this.cardDrag) this.hud.hideChip();
     });
     canvas.addEventListener(
       'wheel',
@@ -1725,6 +1805,11 @@ export class Game {
       interior: m.interior,
       roomsInUse: wings.filter((x) => HOTEL_KINDS.includes(x.kind)).reduce((n, x) => n + this.sim.occupancy(x.id), 0),
       has: (topic: string) => this.sim.hasTopic(topic),
+      // Bedrooms of one class are run together, so they share one answer.
+      fit: (cls: number) => {
+        const x = this.world.wingsOf(m.id).find((k) => k.kind === HOTEL_KINDS[cls - 1]);
+        return x ? fitHtml(this.sim, x) : '';
+      },
       wings: wings.flatMap((x) => {
         if (!x.room || !this.sim.venueDef(x)) return [];
         const v = this.sim.venue(x.id);
@@ -1873,6 +1958,7 @@ export class Game {
     const p = this.ptrs.get(e.pointerId);
     if (!p) {
       if (e.pointerType === 'mouse' && this.tool.type !== 'none') this.previewHover(this.pointAt(e.clientX, e.clientY), e.clientX, e.clientY);
+      else if (e.pointerType === 'mouse' && this.selectedGuest !== null) this.hoverRoom(e.clientX, e.clientY);
       return;
     }
     const px = p.x;

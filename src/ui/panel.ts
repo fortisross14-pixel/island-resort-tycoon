@@ -9,6 +9,9 @@ import { NODES } from '../sim/research';
 import { LIKES } from '../sim/ratings';
 import { topicNote } from './hud';
 import { starText } from '../sim/spots';
+import { verdictOf } from '../sim/match';
+import type { GuestType } from '../sim/sim';
+import { VERDICTS, className, classStars, fitHtml, notesHtml, pickFit } from './fitView';
 
 type Subject = { kind: 'guest'; id: number } | { kind: 'building'; id: number } | null;
 
@@ -63,6 +66,8 @@ export class InfoPanel {
     this.el.addEventListener('click', (e) => {
       if (this.subject?.kind !== 'building') return;
       const t = e.target as HTMLElement;
+      const fit = t.closest<HTMLElement>('[data-fit]');
+      if (fit) pickFit(fit.dataset.fit as GuestType);
       const price = t.closest<HTMLButtonElement>('[data-price]');
       if (price) this.sim.setPrice(this.subject.id, Number(price.dataset.price) as PriceStep);
       const rate = t.closest<HTMLButtonElement>('[data-rate]');
@@ -136,7 +141,7 @@ export class InfoPanel {
     this.title.textContent = def.name;
     const room = g.roomId !== null ? this.sim.world.buildings.find((b) => b.id === g.roomId) : undefined;
     const roomLine = room
-      ? `${BUILDINGS[room.kind].name} · match ${g.roomScore}`
+      ? `${BUILDINGS[room.kind].name} · ${VERDICTS[verdictOf(g.roomScore)].icon} ${VERDICTS[verdictOf(g.roomScore)].name} ${g.roomScore}`
       : g.leaving
         ? 'Heading home'
         : 'Waiting for a room';
@@ -151,7 +156,8 @@ export class InfoPanel {
         <dt>Loves</dt><dd>${(LIKES[g.type] ?? []).map((t) => THEME_NAMES[t]).join(' and ')} decor</dd>
         <dt>Room</dt><dd>${roomLine}</dd>
         <dt>Stay</dt><dd>${stay}</dd>
-      </dl>`;
+      </dl>
+      ${room ? `<h4 class="sub">How this room suits them now</h4>${notesHtml(this.sim.match(g, room).notes)}` : ''}`;
   }
 
   private buildingHtml(b: Building | undefined): string | null {
@@ -162,7 +168,7 @@ export class InfoPanel {
     const extra = this.spotHtml(b);
     if (kind.decor) return this.conditionHtml(b) + this.decorHtml(b);
     if (activityOf(b.kind)) return this.conditionHtml(b) + this.hubHtml(b);
-    if (!def) return this.conditionHtml(b) + extra + (kind.family === 'rooms' ? this.roomHtml(b) : this.serviceHtml(b)) + this.modulesHtml(b);
+    if (!def) return (kind.family === 'rooms' ? this.roomFitHtml(b) + this.conditionHtml(b) + extra + this.roomHtml(b) : this.conditionHtml(b) + extra + this.serviceHtml(b)) + this.modulesHtml(b);
     const v = this.sim.venue(b.id);
     const free = def.basePrice === 0;
     const prices = PRICE_STEPS.map(
@@ -191,7 +197,7 @@ export class InfoPanel {
     if (!this.sim.living || b.parentId !== undefined || BUILDINGS[b.kind].decor || b.kind === 'welcomeCenter') return '';
     const s = this.sim.spot(b);
     const notes = s.notes.map((n) => `<span class="${n.ok ? 'ok' : 'no'}">${n.ok ? '+' : '−'} ${n.text}</span>`).join('');
-    return `<div class="spot" title="Views, quiet, scenery and good neighbours earn a spot up to three stars"><b class="spot-stars" aria-label="${s.stars} of 3 stars">${starText(s)}</b>${notes || '<span>An ordinary spot</span>'}</div>`;
+    return `<div class="spot" title="Views, quiet, scenery and good neighbours earn a spot up to three stars"><small>Spot</small><b class="spot-stars" aria-label="${s.stars} of 3 stars">${starText(s)}</b>${notes || '<span>An ordinary spot</span>'}</div>`;
   }
 
   /** Bolt-on modules (Pass 9): what's on, what fits, and what it needs. */
@@ -303,6 +309,12 @@ export class InfoPanel {
     return `<p class="estimate">${BUILDINGS[b.kind].blurb}</p><dl><dt>Built</dt><dd>${monthYear(b.builtDay)}</dd></dl>`;
   }
 
+  /** What a room is and who it suits, before anything else about it (Pass 11). */
+  private roomFitHtml(b: Building): string {
+    const tier = this.sim.roomTier(b);
+    return `<p class="roomclass"><b>${className(tier)}</b>${classStars(tier)}</p>${fitHtml(this.sim, b)}<h4 class="sub">The building</h4>`;
+  }
+
   private roomHtml(b: Building): string {
     const tier = this.sim.roomTier(b);
     const step = this.sim.roomRates[tier] ?? 2;
@@ -317,8 +329,9 @@ export class InfoPanel {
           .join('')
       : '<li class="muted">Empty</li>';
     return `
-      <div class="prices" role="group" aria-label="Nightly rate per party, all tier ${tier} rooms">${rates}</div>
-      <p class="estimate">Nightly rate for every tier ${tier} room${this.sim.living ? `, +10% for each spot star: <b>${this.sim.nightRate(b)}</b> here` : ''}. Guests pay up to their budget.</p>
+      <h4 class="sub">Price a night</h4>
+      <div class="prices" role="group" aria-label="Price a night, every ${className(tier)}">${rates}</div>
+      <p class="estimate">For every ${className(tier)}${this.sim.living ? `, +10% for each spot star: <b>${this.sim.nightRate(b)}</b> here` : ''}. Guests pay up to their budget.</p>
       <dl>
         <dt>Tonight</dt><dd>${coin}${lodgers.filter((g) => !g.leaving).reduce((sum, g) => sum + Math.min(this.sim.nightRate(b), g.budget), 0)} expected</dd>
         <dt>Rooms</dt><dd>${lodgers.length} of ${this.sim.capacity(b)} taken</dd>

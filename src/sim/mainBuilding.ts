@@ -120,6 +120,15 @@ export const CLASSES = [
 export const HOTEL_KINDS: BuildingKind[] = CLASSES.map((c) => c.kind);
 const COMFORT: Partial<Record<ItemKind, number>> = { bath: 2, jacuzzi: 2, wardrobe: 1, desk: 1, sofa: 1, tv: 1, minibar: 1, plant: 1 };
 
+/** Where a bedroom's comfort comes from, point by point. One of each piece counts. */
+export function comfortOf(r: { items: Array<{ kind: ItemKind }>; windows: number | boolean; noisy: boolean; passage: boolean }): Array<{ text: string; points: number }> {
+  const parts = (Object.keys(COMFORT) as ItemKind[]).filter((k) => r.items.some((i) => i.kind === k)).map((k) => ({ text: ITEMS[k].name, points: COMFORT[k]! }));
+  if (r.windows) parts.push({ text: 'Daylight', points: 1 });
+  if (r.noisy) parts.push({ text: 'Noisy next door', points: -1 });
+  if (r.passage) parts.push({ text: 'Guests walk through', points: -2 });
+  return parts;
+}
+
 // ---------- the plan ----------
 
 export interface Floor {
@@ -349,11 +358,7 @@ function judge(r: Pick<Room, 'floor' | 'cells' | 'use' | 'area' | 'items' | 'win
     : null;
   const room: Room = { ...r, why, works: r.use !== 'hall' && !why, comfort: 0, cls: 0, units: 0, quality: 0, kind: d.kind ?? null };
   if (r.use === 'bedroom') {
-    let c = r.windows ? 1 : 0;
-    for (const k of Object.keys(COMFORT) as ItemKind[]) if (n(k)) c += COMFORT[k]!;
-    if (r.noisy) c -= 1;
-    if (r.passage) c -= 2;
-    room.comfort = Math.max(0, c);
+    room.comfort = Math.max(0, comfortOf(r).reduce((c, p) => c + p.points, 0));
     let cls = 1;
     CLASSES.forEach((k, i) => {
       if (i > 0 && r.area >= k.area && room.comfort >= k.comfort && n('bath')) cls = i + 1;

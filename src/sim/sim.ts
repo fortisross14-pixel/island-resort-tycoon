@@ -1,7 +1,7 @@
 import { dateText, dayOfMonth, duration } from './calendar';
 import { HOTEL_KINDS, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
 import { BUILDINGS } from './buildings';
-import { AUTO_PENALTY, accessOf, matchScore, roomTier, type Match, type Wish } from './match';
+import { AUTO_PENALTY, accessOf, matchScore, roomTier, sumNotes, type Match, type Matchable, type Wish } from './match';
 import {
   DECAY,
   DEFAULT_PRICE,
@@ -1100,17 +1100,14 @@ export class Sim {
     if (t) addScore(this.scores(g), 'decor', this.appeal.viewFor(g.type, t.x, t.y));
   }
 
-  match(g: Guest, room: Building): Match {
-    const m = matchScore(this.paths, this.world, g, room, this.roomRate(room));
-    if (this.needsElevator(room)) {
-      m.score = Math.max(0, m.score - 15);
-      m.notes.push({ ok: false, text: 'So many stairs!' });
-    }
+  match(g: Matchable, room: Building): Match {
+    const { notes } = matchScore(this.paths, this.world, g, room, this.roomRate(room));
+    if (this.needsElevator(room)) notes.push({ ok: false, text: 'So many stairs!', points: -15 });
     const stars = this.starsOf(room);
-    const extra = stars * 3 + (hasModule(room, 'balconies') ? 8 : 0) + (this.upgraded('betterBeds') ? 5 : 0);
-    if (extra) m.score = Math.min(100, m.score + extra);
-    if (stars >= 2) m.notes.push({ ok: true, text: 'What a spot!' });
-    return m;
+    if (stars) notes.push({ ok: true, text: stars >= 2 ? 'What a spot!' : 'Nice spot', points: stars * 3 });
+    if (hasModule(room, 'balconies')) notes.push({ ok: true, text: 'Balconies', points: 8 });
+    if (this.upgraded('betterBeds')) notes.push({ ok: true, text: 'Better Beds', points: 5 });
+    return { score: sumNotes(notes), notes };
   }
 
   occupancy(roomId: number): number {
