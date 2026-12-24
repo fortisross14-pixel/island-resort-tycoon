@@ -1,3 +1,4 @@
+import { KEYS, store } from './store';
 import { MODULES } from './sim/modules';
 import { spotOf, starText } from './sim/spots';
 import { SKY_NAMES, SKY_TIPS, type Sky } from './sim/weather';
@@ -55,18 +56,13 @@ type Tool =
   /** Drawing a hike trail or boat route for an activity hub (Pass 4 step 3). */
   | { type: 'route'; hubId: number; tiles: Tile[] };
 
-const SAVE_KEY = 'irt.save.v1';
-/** The save as it was at the start of the current day. */
-const BACKUP_KEY = 'irt.save.backup';
-const SETTINGS_KEY = 'irt.settings.v1';
-const PROFILE_KEY = 'irt.profile.v1';
 
 type Settings = { sound: boolean; reduceMotion: boolean };
 
 function loadSettings(): Settings {
   const osReduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   try {
-    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
+    const s = JSON.parse(store.get(KEYS.settings) ?? '{}') as Partial<Settings>;
     return { sound: s.sound ?? true, reduceMotion: s.reduceMotion ?? osReduce };
   } catch {
     return { sound: true, reduceMotion: osReduce };
@@ -152,7 +148,7 @@ export class Game {
   private sfx = new Sound();
   private settings = loadSettings();
   private researchKey = '';
-  private saveWarned = false;
+  private savedXp = -1;
   private lightInit = false;
   private peopleRole: Role = 'operations';
   private offerShown: Role | null = null;
@@ -364,6 +360,12 @@ export class Game {
       () => this.world.money,
       (i) => this.answerEvent(i),
     );
+    let warned = false;
+    store.onFail = () => {
+      if (warned) return;
+      warned = true;
+      this.hud.toast("Can't save on this device (storage full or private mode): progress will be lost on reload", 'info');
+    };
     this.certificate = document.createElement('div');
     this.certificate.className = 'report-backdrop';
     this.certificate.hidden = true;
@@ -402,6 +404,13 @@ export class Game {
       this.setSpeed(0);
       this.newGame.show(false, !Coach.seen);
     }
+    // Leaving: save now, with a copy the browser keeps even if the database is still writing.
+    const leave = () => {
+      if (store.get(KEYS.save) !== null) this.save();
+      store.closing();
+    };
+    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', () => document.hidden && leave());
     if (discarded) this.hud.toast('The island is bigger now: an old prototype save was replaced', 'info');
     else if (note) this.hud.toast(note, 'info');
   }
@@ -665,11 +674,7 @@ export class Game {
     this.coinPops.reduceMotion = s.reduceMotion;
     this.view.reduceMotion = this.view.still = this.weatherView.still = s.reduceMotion;
     this.hud.setSettings(s.sound, s.reduceMotion);
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
-    } catch {
-      /* settings are a convenience */
-    }
+    store.set(KEYS.settings, JSON.stringify(s));
   }
 
   private updateLocks(): void {
@@ -1288,11 +1293,7 @@ export class Game {
   }
 
   private saveProfile(): void {
-    try {
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(this.profile.data()));
-    } catch {
-      /* the save-failure notice covers this */
-    }
+    store.set(KEYS.profile, JSON.stringify(this.profile.data()));
     this.newGame.refresh();
   }
 
@@ -1323,10 +1324,11 @@ export class Game {
   /** Autosave; `backup` first keeps the previous save as the day's restore point. */
   private save(backup = false): void {
     this.sinceSave = 0;
-    const ok = writeSave({ world: this.world.snapshot(), sim: this.sim.snapshot() }, backup);
-    if (!ok && !this.saveWarned) {
-      this.saveWarned = true;
-      this.hud.toast("Can't save on this device (storage full or private mode): progress will be lost on reload", 'info');
+    writeSave({ world: this.world.snapshot(), sim: this.sim.snapshot() }, backup);
+    // Research points trickle in while you play.
+    if (this.profile.xp !== this.savedXp) {
+      this.savedXp = this.profile.xp;
+      this.saveProfile();
     }
   }
 
@@ -1963,40 +1965,25 @@ export class Game {
   }
 }
 
-function readKey(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
 /** The autosave, or the copy kept at the start of the day if the autosave can't be read. */
 function loadSave(): { save: SaveFile | null; discarded: boolean; note: string } {
-  const main = parseSave(readKey(SAVE_KEY));
+  const main = parseSave(store.get(KEYS.save));
   if (main.ok) return { save: main.save, discarded: false, note: main.migrated ? 'Your save was upgraded to this version' : '' };
-  const backup = parseSave(readKey(BACKUP_KEY));
+  const backup = parseSave(store.get(KEYS.backup));
   if (backup.ok) return { save: backup.save, discarded: false, note: 'The last save was damaged: restored the copy from the start of the month' };
   return { save: null, discarded: main.reason === 'too-old', note: '' };
 }
 
-function writeSave(s: SaveFile, backup = false): boolean {
-  try {
-    if (backup) {
-      const prev = localStorage.getItem(SAVE_KEY);
-      if (prev) localStorage.setItem(BACKUP_KEY, prev);
-    }
-    localStorage.setItem(SAVE_KEY, JSON.stringify(s));
-    return true;
-  } catch {
-    return false; // storage full or unavailable (private mode)
-  }
+function writeSave(s: SaveFile, backup = false): void {
+  const prev = backup ? store.get(KEYS.save) : null;
+  if (prev) store.set(KEYS.backup, prev);
+  store.set(KEYS.save, JSON.stringify(s));
 }
 
 /** The profile, or a fresh one; a first run after Pass 4 keeps the topics researched in the old save. */
 function loadProfile(imported: string[]): Profile {
   try {
-    const raw = localStorage.getItem(PROFILE_KEY);
+    const raw = store.get(KEYS.profile);
     if (raw) {
       const d = JSON.parse(raw) as ProfileData;
       if (d.version === 1) return new Profile(d);

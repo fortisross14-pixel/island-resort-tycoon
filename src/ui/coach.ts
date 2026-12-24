@@ -1,3 +1,5 @@
+import { KEYS, store } from '../store';
+
 /**
  * The guided first day (Pass 3 onboarding): one short instruction at a time, ticked off by what
  * the player actually does, with the relevant dock button pulsing. Shown once per device for the
@@ -30,8 +32,6 @@ const STEPS: Step[] = [
   { text: 'Guests now spend and review. At the end of the month you get a report', target: null, done: (s) => s.night },
 ];
 
-const DONE_KEY = 'irt.coach.done';
-
 export class Coach {
   private el: HTMLElement;
   private step = -1;
@@ -51,11 +51,7 @@ export class Coach {
   }
 
   static get seen(): boolean {
-    try {
-      return localStorage.getItem(DONE_KEY) === '1';
-    } catch {
-      return false;
-    }
+    return store.get(KEYS.coach) === '1';
   }
 
   get active(): boolean {
@@ -82,11 +78,7 @@ export class Coach {
   finish(): void {
     if (this.step < 0) return;
     this.step = -1;
-    try {
-      localStorage.setItem(DONE_KEY, '1');
-    } catch {
-      /* fine: it shows again next time */
-    }
+    store.set(KEYS.coach, '1');
     this.render();
     this.onEnd();
   }
