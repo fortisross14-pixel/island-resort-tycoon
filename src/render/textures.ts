@@ -322,79 +322,225 @@ export function withDetail<T extends THREE.Material>(m: T, pattern: Pattern): T 
 
 // ---------- the ground ----------
 
+/** Fed by landform.ts and the tools: see the splat channels there. */
+export const groundUniforms = {
+  tSplat: { value: null as THREE.Texture | null },
+  uSize: { value: 1 },
+  /** 1 while building: your land stands out from the rest. */
+  uOwned: { value: 0 },
+  /** 1 while the beach area matters. */
+  uBeach: { value: 0 },
+  /** 0 dry … 1 soaked. */
+  uWet: { value: 0 },
+};
+
 let groundMat: THREE.MeshLambertMaterial | null = null;
 
 /**
- * The island ground: vertex colours, and four patterns blended by the vertex attribute
- * `aMix` (sand, grass, rock, jungle floor). Repeats every 2.5 tiles.
+ * The island ground: sand, grass, rock and jungle floor blended by `aMix`, rock wherever it is
+ * steep, wet sand by the water, and paths, borders and the beach area from the splat texture.
  */
 export function groundMaterial(): THREE.MeshLambertMaterial {
   if (groundMat) return groundMat;
   const tex = texture(['sand', 'grass', 'rock', 'jungle']);
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const pave = texture(['paving']);
+  const m = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   m.onBeforeCompile = (shader) => {
-    shader.uniforms.tGround = { value: tex };
+    Object.assign(shader.uniforms, groundUniforms, { tGround: { value: tex }, tPave: { value: pave } });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aMix;\nvarying vec4 vMix;\nvarying vec3 vDetailPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvMix = aMix;\n' + DETAIL_VERTEX);
+      .replace('#include <common>', '#include <common>\nattribute vec4 aMix;\nattribute float aShade;\nvarying vec4 vMix;\nvarying float vShade;\nvarying vec3 vUp;\nvarying vec3 vDetailPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvMix = aMix;\nvShade = aShade;\nvUp = normal;\nvDetailPos = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vMix;\nvarying vec3 vDetailPos;\nuniform sampler2D tGround;\n' + DETAIL_SAMPLE)
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec4 vMix; varying float vShade; varying vec3 vUp; varying vec3 vDetailPos;
+        uniform sampler2D tGround; uniform sampler2D tPave; uniform sampler2D tSplat;
+        uniform float uSize; uniform float uOwned; uniform float uBeach; uniform float uWet;
+        vec3 srgb(float r, float g, float b) { return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }`,
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         {
-          vec3 fn = normalize(cross(dFdx(vDetailPos), dFdy(vDetailPos)));
-          vec2 uv = detailUv(vDetailPos, fn);
-          float wsum = max(0.001, vMix.x + vMix.y + vMix.z + vMix.w);
-          // Three scales of the same patterns: fine grain, tufts, and big soft patches.
-          float d = dot(texture2D(tGround, uv * 0.5), vMix) / wsum;
-          float d2 = dot(texture2D(tGround, uv * 0.19 + 0.37), vMix) / wsum;
-          float d3 = dot(texture2D(tGround, uv * 0.06 + 0.71), vMix) / wsum;
-          diffuseColor.rgb *= 1.0 + (d - 0.5) * 0.75 + (d2 - 0.5) * 0.4 + (d3 - 0.5) * 0.2;
+          vec2 uv = vDetailPos.xz;
+          vec4 fine = texture2D(tGround, uv * 0.5);
+          vec4 mid = texture2D(tGround, uv * 0.17 + 0.37);
+          vec4 big = texture2D(tGround, uv * 0.045 + 0.71);
+          // Sharpen the blend with the patterns, so grass creeps into sand in tufts.
+          vec4 mx = max(vMix, 0.0);
+          mx *= 0.65 + 0.7 * vec4(mid.r, fine.g, mid.b, fine.a);
+          mx = pow(mx, vec4(2.2));
+          float steep = smoothstep(0.86, 0.70, normalize(vUp).y);
+          mx = mix(mx, vec4(0.0, 0.0, 1.0, 0.0), steep * smoothstep(-0.3, 0.05, vDetailPos.y));
+          mx /= max(0.0001, mx.x + mx.y + mx.z + mx.w);
+          vec3 sand = mix(srgb(250.0, 240.0, 216.0), srgb(240.0, 224.0, 192.0), mid.r);
+          vec3 grass = mix(srgb(142.0, 204.0, 98.0), srgb(88.0, 168.0, 78.0), smoothstep(0.3, 0.7, big.g * 0.6 + mid.g * 0.4));
+          vec3 rock = mix(srgb(176.0, 164.0, 143.0), srgb(136.0, 126.0, 112.0), mid.b);
+          vec3 wild = mix(srgb(88.0, 142.0, 62.0), srgb(58.0, 108.0, 50.0), mid.a);
+          vec3 col = sand * mx.x + grass * mx.y + rock * mx.z + wild * mx.w;
+          float d = dot(fine, mx);
+          col *= 1.0 + (d - 0.5) * 0.55 + (dot(big, mx) - 0.5) * 0.25;
+          vec4 sp = texture2D(tSplat, uv / uSize);
+          // Raked, paler sand on the beach area.
+          col = mix(col, col * 1.12 + 0.02 * sin(uv.y * 26.0), sp.b * mx.x * 0.8);
+          // Wet sand at the waterline, and rain everywhere.
+          float wet = max(smoothstep(-0.2, -0.36, vDetailPos.y) * step(vDetailPos.y, 0.0), uWet * 0.55);
+          col *= mix(vec3(1.0), vec3(0.72, 0.70, 0.68), wet);
+          // Paths: pale paving inside a darker kerb.
+          float edge = sp.r + (fine.r - 0.5) * 0.1;
+          float kerb = smoothstep(0.28, 0.42, edge);
+          float inner = smoothstep(0.62, 0.74, edge);
+          float pv = texture2D(tPave, uv * 0.95).r;
+          vec3 stone = mix(srgb(236.0, 214.0, 172.0), srgb(214.0, 188.0, 146.0), smoothstep(0.35, 0.65, big.r)) * (0.62 + pv * 0.72);
+          col = mix(col, srgb(176.0, 146.0, 104.0) * (0.8 + pv * 0.4), kerb);
+          col = mix(col, stone, inner);
+          // Soft shade where walls meet the ground.
+          col *= 1.0 - vShade * vShade * 0.38;
+          // Land you don't own: a little hazy, more so while you build.
+          float land = smoothstep(-0.34, -0.2, vDetailPos.y);
+          float mine = smoothstep(0.42, 0.58, sp.g);
+          float grey = dot(col, vec3(0.3, 0.59, 0.11));
+          col = mix(col, mix(vec3(grey), col, 0.45) * mix(1.0, 0.66, uOwned), (1.0 - mine) * land * mix(0.22, 1.0, uOwned));
+          float line = (1.0 - smoothstep(0.0, 0.09, abs(sp.g - 0.5))) * land;
+          col = mix(col, vec3(1.0, 0.98, 0.9), line * uOwned * 0.85);
+          float bline = 1.0 - smoothstep(0.0, 0.12, abs(sp.b - 0.5));
+          col = mix(col, srgb(255.0, 196.0, 60.0), uBeach * land * max(sp.b * 0.35, bline * 0.9));
+          diffuseColor.rgb = col;
         }`,
       );
   };
-  m.customProgramCacheKey = () => 'ground';
+  m.customProgramCacheKey = () => 'ground-9';
   return (groundMat = m);
 }
 
 // ---------- the sea ----------
 
-const waterUniforms = { uTime: { value: 0 }, tRipple: { value: null as THREE.Texture | null } };
+export const seaUniforms = {
+  uTime: { value: 0 },
+  tRipple: { value: null as THREE.Texture | null },
+  /** Water depth over the map: 0 = dry by 0.25, 1 = 2 deep. */
+  tDepth: { value: null as THREE.Texture | null },
+  uSize: { value: 1 },
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  uSunColor: { value: new THREE.Color('#ffffff') },
+};
+/** Time for everything that sways or drifts. */
+export const windUniform = seaUniforms.uTime;
 
-/** Advance the ripples (call each frame; cheap). */
+/** Advance ripples, foam and wind (call each frame; cheap). */
 export function tickWater(dt: number): void {
-  waterUniforms.uTime.value += dt;
+  seaUniforms.uTime.value += dt;
 }
 
-let seaMat: THREE.MeshPhongMaterial | null = null;
+let seaMat: THREE.MeshLambertMaterial | null = null;
 
-/** The sea surface: see-through, with drifting ripple highlights and a glint of sun. */
-export function seaMaterial(): THREE.MeshPhongMaterial {
+/** The sea: clear turquoise over sand, deep blue further out, foam rolling onto the shore. */
+export function seaMaterial(): THREE.MeshLambertMaterial {
   if (seaMat) return seaMat;
-  waterUniforms.tRipple.value = texture(['ripples']);
-  const m = new THREE.MeshPhongMaterial({ color: '#2fb6c9', transparent: true, opacity: 0.62, shininess: 60, specular: '#ffffff', depthWrite: false });
+  seaUniforms.tRipple.value = texture(['ripples', 'grain', 'grass']);
+  const m = new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, depthWrite: false });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, waterUniforms);
+    Object.assign(shader.uniforms, seaUniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vDetailPos;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + DETAIL_VERTEX);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vDetailPos;\nuniform sampler2D tRipple;\nuniform float uTime;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vDetailPos;
+        uniform sampler2D tRipple; uniform sampler2D tDepth;
+        uniform float uTime; uniform float uSize; uniform vec3 uSunDir; uniform vec3 uSunColor;
+        float seaGlint = 0.0;
+        vec3 sc(float r, float g, float b) { return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }`,
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         {
-          vec2 p = vDetailPos.xz * 0.11;
-          float a = texture2D(tRipple, p + vec2(uTime * 0.006, uTime * 0.004)).r;
-          float b = texture2D(tRipple, p * 1.37 + vec2(-uTime * 0.005, uTime * 0.006)).r;
-          // Glints only where two crest lines cross: sparkles, not patches.
-          float c = smoothstep(0.6, 0.85, a * b);
-          diffuseColor.rgb += vec3(c * 0.3);
-          diffuseColor.a = min(1.0, diffuseColor.a + c * 0.1);
+          vec2 w = vDetailPos.xz;
+          vec2 uv = w / uSize;
+          vec2 off = max(vec2(0.0), max(-uv, uv - 1.0)) * uSize;
+          float depth = texture2D(tDepth, clamp(uv, 0.0, 1.0)).r * 2.25 - 0.25;
+          depth = max(depth, 2.0 * smoothstep(0.0, 6.0, max(off.x, off.y)));
+          float r1 = texture2D(tRipple, w * 0.055 + vec2(uTime * 0.008, uTime * 0.005)).g;
+          float r2 = texture2D(tRipple, w * 0.083 + vec2(-uTime * 0.007, uTime * 0.009)).g;
+          float swell = texture2D(tRipple, w * 0.012 + vec2(uTime * 0.002, 0.0)).b;
+          vec3 shoal = sc(172.0, 244.0, 226.0);
+          vec3 lagoon = sc(78.0, 222.0, 220.0);
+          vec3 blue = sc(38.0, 176.0, 212.0);
+          vec3 deep = sc(36.0, 150.0, 212.0);
+          vec3 col = mix(shoal, lagoon, smoothstep(0.02, 0.45, depth));
+          col = mix(col, blue, smoothstep(0.45, 1.2, depth));
+          col = mix(col, deep, smoothstep(1.2, 2.0, depth));
+          col *= 0.93 + swell * 0.16;
+          // Light dancing on the sand in the shallows.
+          float net = texture2D(tRipple, w * 0.2 + vec2(uTime * 0.012, -uTime * 0.01)).r * texture2D(tRipple, w * 0.27 - vec2(uTime * 0.011, uTime * 0.008)).r;
+          col += vec3(smoothstep(0.4, 0.85, net) * 0.12 * smoothstep(1.3, 0.2, depth));
+          float a = mix(0.4, 0.97, smoothstep(0.0, 0.8, depth));
+          // Foam: a lacy edge at the waterline and two waves rolling in.
+          float jag = (texture2D(tRipple, w * 0.13 + uTime * 0.004).b - 0.5) * 0.16 + (texture2D(tRipple, w * 0.5).b - 0.5) * 0.07;
+          float edge = 1.0 - smoothstep(0.02, 0.07 + 0.03 * sin(uTime * 0.7 + w.x * 0.4 + w.y * 0.3), depth + jag * 0.5);
+          float roll = fract(uTime * 0.085 + (texture2D(tRipple, w * 0.02).b - 0.5) * 1.4);
+          float at = mix(0.3, 0.03, roll);
+          float wave = (1.0 - smoothstep(0.0, 0.035, abs(depth + jag * 0.6 - at))) * smoothstep(0.0, 0.25, roll) * smoothstep(1.0, 0.8, roll);
+          float foam = clamp(max(edge, wave * 0.6), 0.0, 1.0) * step(depth, 0.42);
+          col = mix(col, vec3(1.0), foam * 0.92);
+          a = max(a, foam * 0.95);
+          // Sun glitter.
+          vec3 n = normalize(vec3((r1 - 0.5) * 0.9 + (r2 - 0.5) * 0.5, 1.0, (r2 - 0.5) * 0.9 - (r1 - 0.5) * 0.5));
+          vec3 v = normalize(cameraPosition - vDetailPos);
+          float spec = pow(max(0.0, dot(reflect(-uSunDir, n), v)), 90.0);
+          float fres = pow(1.0 - max(0.0, v.y), 3.0);
+          seaGlint = spec * 0.7;
+          col = mix(col, sc(190.0, 232.0, 245.0), fres * 0.35);
+          diffuseColor.rgb = col;
+          diffuseColor.a = a * smoothstep(-0.03, 0.03, depth);
         }`,
-      );
+      )
+      .replace('#include <opaque_fragment>', 'outgoingLight += uSunColor * seaGlint;\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'sea';
+  m.customProgramCacheKey = () => 'sea-9';
   return (seaMat = m);
+}
+
+// ---------- plants ----------
+
+/**
+ * A vertex-coloured plant material whose instances sway in the wind; `aSway` says how much each
+ * vertex moves.
+ */
+export function plantMaterial(double = false): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: double ? THREE.DoubleSide : THREE.FrontSide });
+  swaying(m);
+  m.customProgramCacheKey = () => `plant-${double}`;
+  return m;
+}
+
+/** Shadows sway with the plants. */
+export function plantDepthMaterial(): THREE.MeshDepthMaterial {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  swaying(m);
+  m.customProgramCacheKey = () => 'plant-depth';
+  return m;
+}
+
+function swaying(m: THREE.Material): void {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = windUniform;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime;').replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      {
+        vec3 at = vec3(0.0);
+        #ifdef USE_INSTANCING
+          at = instanceMatrix[3].xyz;
+        #endif
+        float t = uTime * 1.3 + at.x * 0.35 + at.z * 0.22;
+        transformed.x += (sin(t) + 0.4 * sin(t * 2.7 + position.y * 3.0)) * aSway * 0.055;
+        transformed.z += cos(t * 0.8) * aSway * 0.04;
+      }`,
+    );
+  };
 }

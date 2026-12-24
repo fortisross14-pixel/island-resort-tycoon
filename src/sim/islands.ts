@@ -43,7 +43,7 @@ export const ISLANDS: IslandDef[] = [
     blurb: 'A tiny island: the pier on the west shore, a sheltered cove beach to the south and a jungle hill.',
     scale: 'small',
     // Pass 6: twice the drawing, so the first mission has room to build.
-    upscale: 2,
+    upscale: 3,
     dock: { x: 6, y: 14 },
     start: ['A'],
     landmarks: [
@@ -138,7 +138,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Twin Palms',
     blurb: 'Two jungle hills around a calm inner lagoon, with a long beach in the south.',
     scale: 'medium',
-    upscale: 2,
+    upscale: 3,
     dock: { x: 18, y: 29 },
     start: ['A'],
     landmarks: [
@@ -270,7 +270,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Far Sands',
     blurb: 'A long island whose best beach is at the far end, a long walk from the dock.',
     scale: 'medium',
-    upscale: 2,
+    upscale: 3,
     dock: { x: 11, y: 28 },
     start: ['A'],
     landmarks: [
@@ -412,7 +412,7 @@ export const ISLANDS: IslandDef[] = [
     name: 'Old Harbour',
     blurb: 'A sheltered harbour, a jungle headland and an old resort that has seen better days.',
     scale: 'medium',
-    upscale: 2,
+    upscale: 3,
     dock: { x: 21, y: 27 },
     start: ['A'],
     landmarks: [

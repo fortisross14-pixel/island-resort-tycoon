@@ -16,20 +16,20 @@ export class Scenery {
   constructor(size: number) {
     const cx = size / 2;
     const cz = size / 2;
-    const bed = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200).rotateX(-Math.PI / 2), mat('#2a7f97'));
-    bed.position.set(cx, -1.5, cz);
-    bed.receiveShadow = true;
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200, 1, 1).rotateX(-Math.PI / 2), seaMaterial());
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2), mat('#1c7fa0'));
+    bed.position.set(cx, -2.45, cz);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600, 1, 1).rotateX(-Math.PI / 2), seaMaterial());
+    sea.receiveShadow = true;
     sea.position.set(cx, WATER_Y, cz);
     sea.renderOrder = 1;
     this.group.add(bed, sea);
     // Distant islands in a ring, far enough out to stay clear of the playable sea.
-    const ring = size * 0.6 + 16;
+    const ring = size * 0.8 + 34;
     for (let i = 0; i < 8; i++) {
       const h = hash(i * 13 + size, i * 7);
       const a = (i / 8) * Math.PI * 2 + ((h % 100) / 100) * 0.5;
       const r = ring + (h % 22);
-      const isle = distantIsland(h, 5 + (h % 7));
+      const isle = distantIsland(h, 7 + (h % 9));
       isle.position.set(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
       isle.rotation.y = (h % 628) / 100;
       this.group.add(isle);
@@ -38,7 +38,7 @@ export class Scenery {
     for (let i = 0; i < 4; i++) {
       const h = hash(i * 31, size + i);
       const obj = mergeByMaterial(sailboat(i));
-      const r = size * 0.55 + 4 + (h % 10);
+      const r = size * 0.62 + 6 + (h % 12);
       this.boats.push({ obj, cx, cz, r, a: (h % 628) / 100, speed: (0.006 + (h % 5) * 0.002) * (i % 2 ? 1 : -1) });
       this.group.add(obj);
     }

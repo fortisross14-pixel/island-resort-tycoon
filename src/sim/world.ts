@@ -1,4 +1,4 @@
-import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeStarts, type Landmark, type Route } from './activities';
+import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeScale, routeStarts, type Landmark, type Route } from './activities';
 import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, normaliseInterior, summarise, validInterior, type Interior } from './mainBuilding';
 import { inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
 import { MAX_MODULES, MODULES, SIDES, moduleRect, type Module, type ModuleKind, type Side } from './modules';
@@ -673,7 +673,8 @@ export class World {
 
   /** Room for a Main Building on this island (the bigger ones). */
   get mainBuildingAllowed(): boolean {
-    return this.size >= MAIN_ISLAND_SIZE || !this.layout.terrain;
+    // Bigger maps (Pass 9) don't make the smallest island a big one: compare as drawn.
+    return (this.size >= MAIN_ISLAND_SIZE && this.size / (this.layout.upscale ?? 1) >= 30) || !this.layout.terrain;
   }
 
   /** Walls drawn from one corner tile to the other. */
@@ -1382,7 +1383,8 @@ export class World {
     const def = b && activityOf(b.kind);
     if (!b || !def?.route) return fail('That building has no route');
     if (tiles.length < 3) return fail('Make the route a little longer');
-    if (tiles.length > MAX_ROUTE) return fail(`Routes are at most ${MAX_ROUTE} tiles`);
+    const most = MAX_ROUTE * routeScale(this);
+    if (tiles.length > most) return fail(`Routes are at most ${most} tiles`);
     const starts = routeStarts(this, hubId);
     if (!starts.some((t) => t.x === tiles[0].x && t.y === tiles[0].y)) return fail(def.route === 'trail' ? 'Start the trail next to the hut' : 'Start the route on the water next to it');
     const seen = new Set<string>();

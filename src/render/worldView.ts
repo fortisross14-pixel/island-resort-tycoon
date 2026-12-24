@@ -1,13 +1,17 @@
 import * as THREE from 'three';
-import { BUILDINGS, footprint, type BuildingKind, type Rotation } from '../sim/buildings';
-import type { Tile, World } from '../sim/world';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { buildingModel, mergeByMaterial, mergeLayer, pathMesh, stackedModel } from './models';
-import { buildPalms, buildPier, buildTerrain, tileTop } from './terrain';
+import { BUILDINGS, type BuildingKind } from '../sim/buildings';
+import { corners, type Pt, type Rect } from '../sim/geometry';
+import { moduleRect, type Module } from '../sim/modules';
+import type { Building, PathPlan, Tile, World } from '../sim/world';
+import { buildingModel, mergeByMaterial, mergeLayer, stackedModel } from './models';
+import { buildFlora } from './flora';
+import { landformOf, type Landform } from './landform';
+import { moduleModel } from './moduleModels';
+import { buildPier, buildReef, tileTop } from './terrain';
 import type { Stage } from './stage';
 import { Scenery } from './scenery';
 import { mainBuildingModel } from './buildings3d';
-import { tickWater } from './textures';
+import { groundUniforms, tickWater } from './textures';
 
 export type HighlightTone = 'ok' | 'warn' | 'bad' | 'info';
 
@@ -25,7 +29,6 @@ const DUST_TIME = 0.6;
 /** One room's check-in preview: a plate around the footprint and a score bubble above the roof. */
 export interface RoomMark {
   id: number;
-  tiles: Tile[];
   tone: HighlightTone;
   label: string;
   /** Floors, so the bubble clears a tall building's roof. */
@@ -34,39 +37,34 @@ export interface RoomMark {
 
 /** Keeps the Three.js scene in sync with the World and draws build previews. */
 export class WorldView {
-  private pathsGroup = new THREE.Group();
   private buildingsGroup = new THREE.Group();
   private ghostGroup = new THREE.Group();
   private highlightGroup = new THREE.Group();
   private marksGroup = new THREE.Group();
   private marks = new Map<number, THREE.Sprite>();
-  private grid = new THREE.LineSegments(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35 }),
-  );
   private terrainGroup = new THREE.Group();
   private scenery: Scenery | null = null;
-  private palmsGroup = new THREE.Group();
+  private floraGroup = new THREE.Group();
+  private form: Landform;
   private pierGroup = new THREE.Group();
   private forSaleGroup = new THREE.Group();
-  /** The beach area, shown bright while you mark it or place beach buildings (Pass 6). */
-  private beachGroup = new THREE.Group();
-  private beachMode = false;
-  private beachKey = '';
   private landMode = false;
   private landKey = '';
-  private palmKey = '';
+  private floraKey = '';
   /** Island id and size the camera was fitted to (refit when a new game changes island). */
   private islandKey = '';
   /** Placed buildings, merged per material and keyed by what they look like. */
   private models = new Map<number, { key: string; obj: THREE.Group }>();
-  private pathKey = '';
   private popping = new Map<THREE.Group, number>();
   private dust: Array<{ mesh: THREE.Mesh; t: number }> = [];
   private dustGeo = new THREE.RingGeometry(0.55, 0.8, 24).rotateX(-Math.PI / 2);
   private synced = false;
   /** Every settled building baked into one mesh per material (a handful of draw calls in all). */
   private staticGroup = new THREE.Group();
+  /** Phones: leave out the grass. */
+  lite = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  /** Reduced motion: the sea, plants and boats hold still. */
+  still = false;
   /** Skip the placement pop and dust. */
   reduceMotion = false;
   private ghostMats: Record<'ok' | 'bad', THREE.MeshBasicMaterial> = {
@@ -79,17 +77,21 @@ export class WorldView {
     warn: new THREE.MeshBasicMaterial({ color: TONES.warn, transparent: true, opacity: 0.5, depthWrite: false }),
     info: new THREE.MeshBasicMaterial({ color: TONES.info, transparent: true, opacity: 0.3, depthWrite: false }),
   };
-  private tileGeo = new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2);
+  /** Footprints and path previews: drawn over the ground, whatever its slope. */
+  private plateMats = Object.fromEntries(
+    (Object.keys(TONES) as HighlightTone[]).map((t) => [t, new THREE.MeshBasicMaterial({ color: TONES[t], transparent: true, opacity: 0.5, depthWrite: false, depthTest: false, side: THREE.DoubleSide })]),
+  ) as Record<HighlightTone, THREE.MeshBasicMaterial>;
+  private edgeMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
 
   constructor(
     private stage: Stage,
     private world: World,
   ) {
     const s = stage.scene;
-    s.add(this.terrainGroup, this.palmsGroup, this.pierGroup, this.forSaleGroup, this.beachGroup);
-    s.add(this.pathsGroup, this.staticGroup, this.buildingsGroup, this.highlightGroup, this.marksGroup, this.ghostGroup);
-    this.grid.visible = false;
-    s.add(this.grid);
+    this.form = landformOf(world);
+    stage.groundHeight = (x, z) => this.form.height(x, z);
+    s.add(this.form.mesh, this.terrainGroup, this.floraGroup, this.pierGroup, this.forSaleGroup);
+    s.add(this.staticGroup, this.buildingsGroup, this.highlightGroup, this.marksGroup, this.ghostGroup);
     world.onChange(() => this.sync());
     this.sync();
     this.frameStart();
@@ -104,7 +106,6 @@ export class WorldView {
     this.islandKey = key;
     if (resized) this.buildEnvironment();
     this.stage.setBounds(-2, w.size + 2, -2, w.size + 3);
-    this.stage.setShadowArea(w.size / 2, w.size / 2, w.size / 2 + 3);
   }
 
   /** Centre the camera on the land you own. */
@@ -122,69 +123,16 @@ export class WorldView {
     this.stage.lookAt((x0 + x1) / 2 + lift.x, (y0 + y1) / 2 + lift.z);
   }
 
+  /** While building, your own land stands out from the rest. */
   setGridVisible(v: boolean): void {
-    if (this.grid.visible === v) return;
-    this.grid.visible = v;
+    if (groundUniforms.uOwned.value === (v ? 1 : 0)) return;
+    groundUniforms.uOwned.value = v ? 1 : 0;
     this.stage.requestRender();
   }
 
-  /** Show the plots for sale with their price (the Land tool). */
+  /** Show the beach area in gold (the Beach tool, and while placing beach buildings). */
   setBeachMode(on: boolean): void {
-    this.beachMode = on;
-    this.beachKey = '';
-    this.syncBeach();
-  }
-
-  /** Beach tiles in gold with a bright rim; sand you could still mark, faintly. */
-  private syncBeach(): void {
-    const w = this.world;
-    if (!this.beachMode) {
-      if (this.beachGroup.children.length) {
-        disposeTree(this.beachGroup);
-        clear(this.beachGroup);
-        this.stage.requestRender();
-      }
-      return;
-    }
-    const beach: Tile[] = [];
-    const could: Tile[] = [];
-    for (let y = 0; y < w.size; y++)
-      for (let x = 0; x < w.size; x++) {
-        if (w.isBeach(x, y)) beach.push({ x, y });
-        else if (w.canTagBeach(x, y).ok) could.push({ x, y });
-      }
-    const key = beach.map((t) => t.x + t.y * w.size).join(',') + '|' + could.length;
-    if (key === this.beachKey) return;
-    this.beachKey = key;
-    disposeTree(this.beachGroup);
-    clear(this.beachGroup);
-    const layer = (tiles: Tile[], color: string, opacity: number, size: number, lift: number) => {
-      if (!tiles.length) return;
-      const geos = tiles.map((t) => new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2).translate(t.x + 0.5, tileTop(w, t.x, t.y) + lift, t.y + 0.5));
-      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
-      for (const g of geos) g.dispose();
-      m.renderOrder = 4;
-      this.beachGroup.add(m);
-    };
-    layer(could, '#ffffff', 0.22, 0.9, 0.03);
-    layer(beach, '#ffb300', 0.5, 1.0, 0.035);
-    // A bright rim along the edge of the beach area.
-    const set = new Set(beach.map((t) => t.x + t.y * w.size));
-    const rim: number[] = [];
-    for (const t of beach) {
-      const y0 = tileTop(w, t.x, t.y) + 0.045;
-      if (!set.has(t.x + (t.y - 1) * w.size)) rim.push(t.x, y0, t.y, t.x + 1, y0, t.y);
-      if (!set.has(t.x + (t.y + 1) * w.size)) rim.push(t.x, y0, t.y + 1, t.x + 1, y0, t.y + 1);
-      if (!set.has(t.x - 1 + t.y * w.size)) rim.push(t.x, y0, t.y, t.x, y0, t.y + 1);
-      if (!set.has(t.x + 1 + t.y * w.size)) rim.push(t.x + 1, y0, t.y, t.x + 1, y0, t.y + 1);
-    }
-    if (rim.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(rim, 3));
-      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ff7a00', transparent: true, opacity: 0.95, depthWrite: false }));
-      l.renderOrder = 5;
-      this.beachGroup.add(l);
-    }
+    groundUniforms.uBeach.value = on ? 1 : 0;
     this.stage.requestRender();
   }
 
@@ -195,9 +143,10 @@ export class WorldView {
 
   /** Per frame: placement effects. Returns true while animating. */
   update(dt: number): boolean {
-    // Ripples and boats move whenever the scene redraws; they don't force a redraw.
-    tickWater(dt);
-    this.scenery?.update(dt);
+    if (!this.still) {
+      tickWater(dt);
+      this.scenery?.update(dt);
+    }
     return this.updateEffects(dt);
   }
 
@@ -258,47 +207,44 @@ export class WorldView {
     this.stage.setHorizon(this.world.size);
   }
 
-  /** Rebuild the island when its terrain or the land you own changes. */
+  /** Bring the ground, the reef and the pier in line with the island. */
   private syncTerrain(): void {
     const w = this.world;
-    let key = `${w.layout.id ?? ''}:${w.size}:${w.plots.map((p) => (p.owned ? 1 : 0)).join('')}:`;
-    if (w.layout.terrain) for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) key += w.terrainAt(x, y) + (w.isBeach(x, y) ? 'B' : '');
+    this.fitIsland();
+    this.form.sync();
+    const key = `${w.layout.id ?? ''}:${w.size}:${w.dock.x},${w.dock.y}`;
     if (key === this.landKey) return;
     this.landKey = key;
-    this.fitIsland();
-    disposeTree(this.terrainGroup);
-    clear(this.terrainGroup);
-    this.terrainGroup.add(buildTerrain(w));
-    disposeTree(this.pierGroup);
-    clear(this.pierGroup);
-    this.pierGroup.add(buildPier(w));
-
-    // Grid lines over owned land, at each tile's height.
-    const pts: number[] = [];
-    for (let y = 0; y < w.size; y++)
-      for (let x = 0; x < w.size; x++) {
-        if (!w.isLand(x, y)) continue;
-        const t = tileTop(w, x, y) + 0.01;
-        pts.push(x, t, y, x + 1, t, y, x, t, y, x, t, y + 1, x + 1, t, y, x + 1, t, y + 1, x, t, y + 1, x + 1, t, y + 1);
-      }
-    this.grid.geometry.dispose();
-    this.grid.geometry = new THREE.BufferGeometry();
-    this.grid.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.syncForSale();
+    for (const [group, obj] of [
+      [this.terrainGroup, buildReef(w)],
+      [this.pierGroup, mergeByMaterial(buildPier(w))],
+    ] as const) {
+      disposeTree(group);
+      clear(group);
+      if (obj) group.add(obj);
+    }
   }
 
-  /** Beach palms keep clear of paths and buildings. */
-  private syncPalms(): void {
+  /** Plants keep clear of paths and buildings. */
+  private syncFlora(): void {
     const w = this.world;
     let key = this.landKey;
     for (const t of w.pathTiles()) key += `${t.x},${t.y};`;
-    for (const b of w.buildings) key += `b${b.id}`;
-    if (key === this.palmKey) return;
-    this.palmKey = key;
-    disposeTree(this.palmsGroup);
-    clear(this.palmsGroup);
-    const palms = buildPalms(w);
-    if (palms) this.palmsGroup.add(palms);
+    for (const b of w.buildings) key += `b${b.id},${b.x},${b.y},${b.free?.a ?? b.rot},${b.modules?.length ?? 0}`;
+    let wild = 0;
+    for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) if ('jk'.includes(w.terrainAt(x, y))) wild++;
+    key += `|${wild}`;
+    if (!w.layout.terrain) key += w.plots.map((p) => (p.owned ? 1 : 0)).join('');
+    if (key === this.floraKey) return;
+    this.floraKey = key;
+    // Shared geometry: only the instance buffers go.
+    for (const c of [...this.floraGroup.children]) {
+      this.floraGroup.remove(c);
+      c.traverse((o) => {
+        if (o instanceof THREE.InstancedMesh) o.dispose();
+      });
+    }
+    this.floraGroup.add(buildFlora(w, !this.lite));
   }
 
   /** Price tags on the plots you could buy next (only while the Land tool is on). */
@@ -315,11 +261,8 @@ export class WorldView {
         if (!adjacent) continue;
         const tone: HighlightTone = r.ok ? 'ok' : 'bad';
         const tiles = w.layout.terrain ? w.plotTiles(p.id) : rectTiles(p);
-        const geos = tiles.map((t) => new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2).translate(t.x + 0.5, tileTop(w, t.x, t.y) + 0.04, t.y + 0.5));
-        const merged = geos.length ? mergeGeometries(geos, false) : null;
-        for (const g of geos) g.dispose();
-        if (merged) {
-          const plane = new THREE.Mesh(merged, this.tileMats[tone]);
+        if (tiles.length) {
+          const plane = new THREE.Mesh(this.drape(tiles, 0.07), this.tileMats[tone]);
           plane.renderOrder = 2;
           this.forSaleGroup.add(plane);
         }
@@ -328,7 +271,7 @@ export class WorldView {
         const cy = tiles.reduce((a, t) => a + t.y, 0) / Math.max(1, tiles.length);
         const mid = tiles.reduce((best, t) => (Math.hypot(t.x - cx, t.y - cy) < Math.hypot(best.x - cx, best.y - cy) ? t : best), tiles[0] ?? { x: p.x, y: p.y });
         const label = labelSprite(w.priceOf(p.id).toLocaleString('en-US'), tone);
-        label.position.set(mid.x + 0.5, tileTop(w, mid.x, mid.y) + 0.3, mid.y + 0.5);
+        label.position.set(mid.x + 0.5, this.form.height(mid.x + 0.5, mid.y + 0.5) + 0.6, mid.y + 0.5);
         this.forSaleGroup.add(label);
       }
     }
@@ -340,28 +283,8 @@ export class WorldView {
   private sync(): void {
     this.syncTerrain();
     if (this.landMode) this.syncForSale();
-    if (this.beachMode) this.syncBeach();
     const w = this.world;
-    // Paths: one mesh for the whole network, rebuilt only when the tiles change.
-    const tiles = w.pathTiles();
-    const pathKey = `${this.landKey.length}|` + tiles.map((t) => `${t.x},${t.y}`).join(';');
-    if (pathKey !== this.pathKey) {
-      this.pathKey = pathKey;
-      clear(this.pathsGroup);
-      const links: Array<{ x: number; y: number; top: number; dir: 'e' | 's'; to: number }> = [];
-      for (const t of tiles) {
-        const top = tileTop(w, t.x, t.y);
-        if (w.linked(t.x, t.y, t.x + 1, t.y)) links.push({ x: t.x, y: t.y, top, dir: 'e', to: tileTop(w, t.x + 1, t.y) });
-        if (w.linked(t.x, t.y, t.x, t.y + 1)) links.push({ x: t.x, y: t.y, top, dir: 's', to: tileTop(w, t.x, t.y + 1) });
-        if (t.x === w.dock.x && t.y === w.dock.y) links.push({ x: t.x, y: t.y, top, dir: 's', to: top });
-      }
-      const mesh = pathMesh(
-        tiles.map((t) => ({ x: t.x, y: t.y, top: tileTop(w, t.x, t.y) })),
-        links,
-      );
-      if (mesh) this.pathsGroup.add(mesh);
-    }
-    this.syncPalms();
+    this.syncFlora();
     // Buildings: keep unchanged models, rebuild changed ones, pop the new ones.
     const seen = new Set<number>();
     let changed = false;
@@ -371,7 +294,7 @@ export class WorldView {
       if (b.parentId !== undefined) continue;
       seen.add(b.id);
       const plan = b.kind === 'mainBuilding' ? JSON.stringify([b.size, b.interior]) : '';
-      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}|${plan}`;
+      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}|${plan}|${b.free ? `${b.free.x},${b.free.y},${b.free.a}` : ''}|${(b.modules ?? []).map((m) => m.kind + (m.side ?? '')).join()}`;
       const have = this.models.get(b.id);
       if (have && have.key === key) continue;
       if (have) this.dropModel(b.id);
@@ -379,14 +302,14 @@ export class WorldView {
         b.kind === 'mainBuilding' && b.size && b.interior
           ? mainBuildingModel(b.size.w, b.size.h, b.interior)
           : stackedModel(b.kind, b.floors ?? 1, !!b.elevator, b.level ?? 1);
-      const fp0 = w.sizeOf(b);
+      for (const m of b.modules ?? []) model.add(this.placedModule(b, m));
+      const at = w.rectOf(b);
       const obj = mergeByMaterial(model);
-      obj.position.set(b.x + fp0.w / 2, tileTop(w, b.x, b.y), b.y + fp0.h / 2);
-      obj.rotation.y = b.size ? 0 : -b.rot * (Math.PI / 2);
+      obj.position.set(at.x, this.floorOf(b), at.y);
+      obj.rotation.y = at.a;
       this.models.set(b.id, { key, obj });
       changed = true;
-      const fp = w.sizeOf(b);
-      if (!have) fresh.push({ obj, w: fp.w, h: fp.h });
+      if (!have) fresh.push({ obj, w: at.w, h: at.h });
     }
     for (const id of [...this.models.keys()])
       if (!seen.has(id)) {
@@ -418,27 +341,138 @@ export class WorldView {
     this.models.delete(id);
   }
 
-  /** Translucent preview of a building at a spot, tinted by whether it can go there. */
-  showGhost(kind: BuildingKind, x: number, y: number, rot: Rotation, ok: boolean): void {
-    clear(this.ghostGroup);
-    const model = buildingModel(kind);
-    model.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.material = this.ghostMats[ok ? 'ok' : 'bad'];
-        o.castShadow = false;
-      }
-    });
-    this.ghostGroup.add(placeModel(model, kind, x, y, rot, tileTop(this.world, x, y)));
-    this.highlight(this.world.footprintTiles(kind, x, y, rot), ok ? 'ok' : 'bad');
+  /** Height a building stands at. */
+  floorOf(b: Building): number {
+    return b.free ? tileTop(this.world, Math.floor(b.free.x), Math.floor(b.free.y)) : tileTop(this.world, b.x, b.y);
+  }
+
+  private placedModule(b: Building, m: Module): THREE.Object3D {
+    const r = this.world.rectOf(b);
+    const local: Rect = { x: 0, y: 0, w: r.w, h: r.h, a: 0 };
+    const spot = moduleRect(local, m);
+    const obj = moduleModel(m.kind, b.kind, r.w, r.h, b.floors ?? 1, spot, m.side);
+    if (spot) obj.position.set(spot.x, 0, spot.y);
+    return obj;
+  }
+
+  private ghostKey = '';
+
+  /** Translucent preview of a building at any point and angle, tinted by whether it can go there. */
+  showGhost(kind: BuildingKind, at: Pt & { a: number }, ok: boolean, moving?: Building): void {
+    const key = `${kind}|${moving?.id ?? ''}|${ok}`;
+    const y = Math.max(0, tileTop(this.world, Math.floor(at.x), Math.floor(at.y)));
+    if (key !== this.ghostKey || !this.ghostGroup.children.length) {
+      clear(this.ghostGroup);
+      this.ghostKey = key;
+      const model = moving ? stackedModel(kind, moving.floors ?? 1, !!moving.elevator, moving.level ?? 1) : buildingModel(kind);
+      for (const m of moving?.modules ?? []) model.add(this.placedModule(moving!, m));
+      const merged = mergeByMaterial(model);
+      merged.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.material = this.ghostMats[ok ? 'ok' : 'bad'];
+          o.castShadow = false;
+        }
+      });
+      this.ghostGroup.add(merged);
+    }
+    const g = this.ghostGroup.children[0];
+    g.position.set(at.x, y + 0.02, at.y);
+    g.rotation.y = at.a;
+    clear(this.highlightGroup);
+    this.plate({ x: at.x, y: at.y, w: BUILDINGS[kind].w, h: BUILDINGS[kind].h, a: at.a }, y, ok ? 'ok' : 'bad');
     // Decor: show how far its appeal reaches.
     const d = BUILDINGS[kind].decor;
-    if (d && ok) {
-      const ring: Tile[] = [];
-      for (let dy = -d.radius; dy <= d.radius; dy++)
-        for (let dx = -d.radius; dx <= d.radius; dx++)
-          if ((dx || dy) && Math.hypot(dx, dy) <= d.radius + 0.5 && this.world.isGround(x + dx, y + dy)) ring.push({ x: x + dx, y: y + dy });
-      this.addTiles(ring, 'info');
+    if (d && ok) this.circle(at.x, at.y, d.radius + 0.5, y);
+    this.stage.requestRender();
+  }
+
+  /** A footprint on the ground with its front edge marked. */
+  plate(r: Rect, y: number, tone: HighlightTone): void {
+    const [a, b, c, d] = corners({ ...r, w: r.w + 0.16, h: r.h + 0.16 });
+    const geo = new THREE.BufferGeometry();
+    const h = y + 0.05;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([a, d, c, a, c, b].flatMap((p) => [p.x, h, p.y]), 3));
+    const m = new THREE.Mesh(geo, this.plateMats[tone]);
+    m.renderOrder = 6;
+    this.highlightGroup.add(m);
+    // Front: a thicker bright edge.
+    const f = { x: Math.sin(r.a) * 0.14, y: Math.cos(r.a) * 0.14 };
+    const front = new THREE.BufferGeometry();
+    front.setAttribute('position', new THREE.Float32BufferAttribute([d, { x: d.x + f.x, y: d.y + f.y }, { x: c.x + f.x, y: c.y + f.y }, d, { x: c.x + f.x, y: c.y + f.y }, c].flatMap((p) => [p.x, h, p.y]), 3));
+    const e = new THREE.Mesh(front, this.edgeMat);
+    e.renderOrder = 7;
+    this.highlightGroup.add(e);
+  }
+
+  private circle(x: number, z: number, r: number, y: number): void {
+    const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.06, r, 48).rotateX(-Math.PI / 2), this.edgeMat);
+    m.position.set(x, y + 0.08, z);
+    m.renderOrder = 6;
+    this.highlightGroup.add(m);
+  }
+
+  /** Walls being drawn for a Main Building. */
+  showPlan(r: Rect, ok: boolean): void {
+    clear(this.ghostGroup);
+    clear(this.highlightGroup);
+    const y = Math.max(0, tileTop(this.world, Math.floor(r.x), Math.floor(r.y)));
+    this.plate(r, y, ok ? 'ok' : 'bad');
+    const box = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.9, r.h), this.ghostMats[ok ? 'ok' : 'bad']);
+    box.position.set(r.x, y + 0.45, r.y);
+    box.rotation.y = r.a;
+    this.ghostGroup.add(box);
+    this.stage.requestRender();
+  }
+
+  /** The footpath a stroke would lay, draped over the ground. */
+  showPath(plan: PathPlan, ok: boolean): void {
+    clear(this.ghostGroup);
+    clear(this.highlightGroup);
+    this.ribbon(plan.line, 0.36, ok ? 'ok' : 'bad');
+    this.stage.requestRender();
+  }
+
+  /** A dot where a path would start. */
+  showDot(x: number, z: number, ok: boolean): void {
+    clear(this.ghostGroup);
+    clear(this.highlightGroup);
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.36, 24).rotateX(-Math.PI / 2), this.plateMats[ok ? 'ok' : 'bad']);
+    m.position.set(x, Math.max(-0.3, this.form.height(x, z)) + 0.07, z);
+    m.renderOrder = 6;
+    this.highlightGroup.add(m);
+    this.stage.requestRender();
+  }
+
+  private ribbon(line: Pt[], half: number, tone: HighlightTone): void {
+    if (line.length < 2) return;
+    const pos: number[] = [];
+    const side = (i: number) => {
+      const a = line[Math.max(0, i - 1)];
+      const b = line[Math.min(line.length - 1, i + 1)];
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const nx = (-(b.y - a.y) / l) * half;
+      const ny = ((b.x - a.x) / l) * half;
+      const p = line[i];
+      const y = this.form.height(p.x, p.y) + 0.08;
+      return [[p.x + nx, y, p.y + ny], [p.x - nx, y, p.y - ny]];
+    };
+    for (let i = 0; i < line.length - 1; i++) {
+      const [a, b] = side(i);
+      const [c, d] = side(i + 1);
+      pos.push(...a, ...c, ...b, ...b, ...c, ...d);
     }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(geo, this.plateMats[tone]);
+    m.renderOrder = 6;
+    this.highlightGroup.add(m);
+  }
+
+  /** Mark a building's footprint (and its modules'). */
+  highlightBuilding(b: Building, tone: HighlightTone): void {
+    clear(this.highlightGroup);
+    for (const r of this.world.rectsOf(b)) this.plate(r, this.floorOf(b), tone);
+    this.stage.requestRender();
   }
 
   hideGhost(): void {
@@ -452,19 +486,17 @@ export class WorldView {
   showRoomMarks(marks: RoomMark[]): void {
     this.clearRoomMarks();
     for (const mk of marks) {
-      const xs = mk.tiles.map((t) => t.x);
-      const ys = mk.tiles.map((t) => t.y);
-      const x0 = Math.min(...xs);
-      const y0 = Math.min(...ys);
-      const w = Math.max(...xs) - x0 + 1;
-      const h = Math.max(...ys) - y0 + 1;
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.3, h + 0.3).rotateX(-Math.PI / 2), this.tileMats[mk.tone]);
-      const top = tileTop(this.world, x0, y0);
-      plate.position.set(x0 + w / 2, top + 0.04, y0 + h / 2);
+      const b = this.world.building(mk.id);
+      if (!b) continue;
+      const r = this.world.rectOf(b);
+      const top = this.floorOf(b);
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(r.w + 0.4, r.h + 0.4).rotateX(-Math.PI / 2), this.tileMats[mk.tone]);
+      plate.position.set(r.x, top + 0.06, r.y);
+      plate.rotation.y = r.a;
       plate.renderOrder = 2;
       this.marksGroup.add(plate);
       const sprite = labelSprite(mk.label, mk.tone);
-      sprite.position.set(x0 + w / 2, top + 2.0 + ((mk.floors ?? 1) - 1) * 0.62, y0 + h / 2);
+      sprite.position.set(r.x, top + 2.0 + ((mk.floors ?? 1) - 1) * 0.62, r.y);
       this.marksGroup.add(sprite);
       this.marks.set(mk.id, sprite);
     }
@@ -499,22 +531,33 @@ export class WorldView {
   }
 
   private addTiles(tiles: Tile[], tone: HighlightTone): void {
-    for (const t of tiles) {
-      if (!this.world.inBounds(t.x, t.y)) continue;
-      const m = new THREE.Mesh(this.tileGeo, this.tileMats[tone]);
-      m.position.set(t.x + 0.5, tileTop(this.world, t.x, t.y) + 0.05, t.y + 0.5);
+    const inside = tiles.filter((t) => this.world.inBounds(t.x, t.y));
+    if (inside.length) {
+      const m = new THREE.Mesh(this.drape(inside, 0.07), this.tileMats[tone]);
       m.renderOrder = 2;
       this.highlightGroup.add(m);
     }
     this.stage.requestRender();
   }
-}
 
-function placeModel(model: THREE.Group, kind: BuildingKind, x: number, y: number, rot: Rotation, base = 0): THREE.Group {
-  const { w, h } = footprint(kind, rot);
-  model.position.set(x + w / 2, base, y + h / 2);
-  model.rotation.y = -rot * (Math.PI / 2);
-  return model;
+  /** Tiles as one sheet lying on the ground (it follows the height samples exactly). */
+  private drape(tiles: Tile[], lift: number): THREE.BufferGeometry {
+    const pos: number[] = [];
+    const y = (x: number, z: number) => Math.max(-0.34, this.form.height(x, z)) + lift;
+    for (const t of tiles)
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < 2; j++) {
+          const x0 = t.x + i / 2;
+          const z0 = t.y + j / 2;
+          const x1 = x0 + 0.5;
+          const z1 = z0 + 0.5;
+          const a = [x0, y(x0, z0), z0], b = [x0, y(x0, z1), z1], c = [x1, y(x1, z1), z1], d = [x1, y(x1, z0), z0];
+          pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+        }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    return g;
+  }
 }
 
 /** Remove children (geometries are small and recreated; shared materials are kept). */

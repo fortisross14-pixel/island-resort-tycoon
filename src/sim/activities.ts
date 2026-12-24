@@ -100,6 +100,10 @@ export interface Route {
 }
 
 export const MAX_ROUTE = 40;
+/** On the bigger maps (Pass 9) the same trip crosses more tiles: lengths count in these. */
+export function routeScale(world: World): number {
+  return Math.max(1, (world.layout.upscale ?? 1) / 2);
+}
 export const TRAIL_TILE_COST = 5;
 
 /** Tiles next to a hub's footprint where a route can start. */
@@ -157,6 +161,7 @@ export function routeQuality(world: World, route: Route | null, def: ActivityDef
   if (!route || route.tiles.length < 3) return 0;
   const seen = landmarksOn(route, landmarks).length;
   const n = route.tiles.length;
+  const long = n / routeScale(world);
   let scenic = 0;
   for (const t of route.tiles) {
     const ter = world.terrainAt(t.x, t.y);
@@ -164,14 +169,14 @@ export function routeQuality(world: World, route: Route | null, def: ActivityDef
     if (def.route === 'water' && (ter === '*' || ter === 'o')) scenic++;
   }
   const ideal = def.route === 'trail' ? 16 : 22;
-  const lengthFit = 1 - Math.min(1, Math.abs(n - ideal) / ideal);
+  const lengthFit = 1 - Math.min(1, Math.abs(long - ideal) / ideal);
   return Math.round(Math.min(98, 30 + Math.min(4, seen) * 12 + (scenic / n) * 18 + lengthFit * 10));
 }
 
 /** Trip length in schedule minutes: walking or paddling there and back. */
-export function tripMinutes(def: ActivityDef, route: Route | null): number {
+export function tripMinutes(def: ActivityDef, route: Route | null, scale = 1): number {
   if (!def.route) return def.minutes ?? 60;
-  const n = route?.tiles.length ?? 0;
+  const n = (route?.tiles.length ?? 0) / scale;
   return Math.round((def.route === 'trail' ? 40 : 30) + n * (def.kind === 'kayak' ? 6 : def.route === 'trail' ? 5 : 4));
 }
 

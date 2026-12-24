@@ -1,10 +1,11 @@
+import { toMap } from '../sim/geometry';
 import * as THREE from 'three';
 import { activityOf, type Landmark, type Route } from '../sim/activities';
 import type { Sim } from '../sim/sim';
 import type { Tile, World } from '../sim/world';
 import { PALETTE, mat, tourBoat } from './models';
 import type { Stage } from './stage';
-import { hash, tileTop } from './terrain';
+import { hash, landformOf } from './landform';
 
 const WATER_Y = -0.33;
 
@@ -88,7 +89,7 @@ export class ActivityView {
   }
 
   private point(t: Tile, kind: 'trail' | 'water'): THREE.Vector3 {
-    return new THREE.Vector3(t.x + 0.5, kind === 'trail' ? tileTop(this.world, t.x, t.y) : WATER_Y, t.y + 0.5);
+    return new THREE.Vector3(t.x + 0.5, kind === 'trail' ? landformOf(this.world).height(t.x + 0.5, t.y + 0.5) : WATER_Y, t.y + 0.5);
   }
 
   /** The route being drawn: its tiles, where it can start, and names over the landmarks. */
@@ -111,7 +112,7 @@ export class ActivityView {
       const land = ['waterfall', 'ruins', 'viewpoint', 'cave'].includes(l.kind);
       if (land !== (kind === 'trail')) continue;
       const s = nameTag(l.name);
-      s.position.set(l.x + 0.5, (land ? tileTop(this.world, l.x, l.y) : 0) + 1.3, l.y + 0.5);
+      s.position.set(l.x + 0.5, (land ? landformOf(this.world).height(l.x + 0.5, l.y + 0.5) : 0) + 1.3, l.y + 0.5);
       this.labelsGroup.add(s);
     }
     this.stage.requestRender();
@@ -137,7 +138,8 @@ export class ActivityView {
         // A class on the deck: people in a row.
         for (let i = 0; i < Math.min(trip.people, 8) && walkers < 64; i++) {
           const bob = Math.sin(this.time * 1.5 + i) * 0.03;
-          m.makeTranslation(b.x + 0.4 + (i % 4) * 0.36, tileTop(this.world, b.x, b.y) + 0.12 + bob, b.y + 0.6 + Math.floor(i / 4) * 0.6);
+          const at = toMap(this.world.rectOf(b), -0.55 + (i % 4) * 0.36, -0.3 + Math.floor(i / 4) * 0.6);
+          m.makeTranslation(at.x, landformOf(this.world).height(at.x, at.y) + 0.12 + bob, at.y);
           this.walkers.setMatrixAt(walkers, m);
           this.walkers.setColorAt(walkers++, c.set(['#e64a8a', '#3fa7a0', '#f2b441', '#7a5cff'][i % 4]));
         }
@@ -251,7 +253,7 @@ function nameTag(text: string): THREE.Sprite {
 function landmarkModel(world: World, l: Landmark): THREE.Group {
   const g = new THREE.Group();
   const land = ['waterfall', 'ruins', 'viewpoint', 'cave'].includes(l.kind);
-  const y = land ? tileTop(world, l.x, l.y) : WATER_Y;
+  const y = land ? landformOf(world).height(l.x + 0.5, l.y + 0.5) : WATER_Y;
   g.position.set(l.x + 0.5, y, l.y + 0.5);
   const box = (w: number, h: number, d: number, color: string, x = 0, yy = 0, z = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));

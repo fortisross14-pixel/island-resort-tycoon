@@ -71,8 +71,8 @@ export class RoomBadges {
     const u = this.stage.unitsPerPixel();
     if (u === this.zoom) return;
     this.zoom = u;
-    // About 40 pixels tall on screen.
-    const h = u * 40;
+    // About 40 pixels tall on screen; from high up they shrink with the island instead of hiding it.
+    const h = Math.min(u * 40, 1.5);
     for (const s of this.sprites.values()) s.scale.set(h * (s.userData.aspect ?? 2), h, 1);
   }
 

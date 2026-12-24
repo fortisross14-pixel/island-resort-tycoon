@@ -59,6 +59,7 @@ import {
   routeQuality,
   tripMinutes,
   type Slot,
+  routeScale,
 } from './activities';
 import { Campaign, type CampaignState, scenarioDef } from './scenario';
 import { Rng } from './rng';
@@ -1454,7 +1455,7 @@ export class Sim {
       }
       const guide = this.guideFor(b.id, slot);
       const quality = this.sessionQuality(b.id) + (guide ? (guide.skill - 2) * 6 : 0);
-      const minutes = tripMinutes(def, this.world.routeOf(b.id));
+      const minutes = tripMinutes(def, this.world.routeOf(b.id), routeScale(this.world));
       const price = activityPrice(def, this.activityPrice(b.id));
       let revenue = 0;
       for (const g of group) {

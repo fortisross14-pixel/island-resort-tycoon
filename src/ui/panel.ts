@@ -1,4 +1,4 @@
-import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, tripMinutes, type Slot } from '../sim/activities';
+import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, routeScale, tripMinutes, type Slot } from '../sim/activities';
 import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, floorCost, ratingOf } from '../sim/buildings';
 import { NEEDS, NEED_LABELS, PRICE_STEPS, VENUES, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
 import { GUEST_TYPES, type Guest, type Sim, AUTO_ASSIGN_GUESTS, AUTO_MAINTENANCE_ROOMS } from '../sim/sim';
@@ -208,7 +208,7 @@ export class InfoPanel {
     const seen = route ? landmarksOn(route, this.sim.world.landmarks) : [];
     const routeInfo = def.route
       ? route
-        ? `<dt>Route</dt><dd>${route.tiles.length} tiles · ${tripMinutes(def, route)} min</dd>
+        ? `<dt>Route</dt><dd>${route.tiles.length} tiles · ${tripMinutes(def, route, routeScale(this.sim.world))} min</dd>
            <dt>Sights</dt><dd>${seen.length ? seen.map((l) => l.name).join(', ') : 'None yet: pass closer to a landmark'}</dd>`
         : `<dt>Route</dt><dd class="warn">Not drawn yet</dd>`
       : `<dt>Class</dt><dd>${tripMinutes(def, null)} min · better with a view and decor nearby</dd>`;

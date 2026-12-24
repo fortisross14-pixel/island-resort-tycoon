@@ -21,34 +21,6 @@ function box(w: number, h: number, d: number, color: string, x = 0, y = 0, z = 0
   return m;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------- decor (Pass 4) ----------
 
 function cyl(rt: number, rb: number, h: number, color: string, x = 0, y = 0, z = 0, seg = 6): THREE.Mesh {
@@ -190,10 +162,6 @@ function welcomeArch(): THREE.Group {
 
 // ---------- activity hubs (Pass 4 step 3) ----------
 
-
-
-
-
 /** The boat for a tour, and the kayaks: drawn moving along their route during a trip. */
 export function tourBoat(kayak: boolean): THREE.Group {
   const g = new THREE.Group();
@@ -214,13 +182,6 @@ export function tourBoat(kayak: boolean): THREE.Group {
 }
 
 // ---------- welcome center and beach (Pass 5) ----------
-
-
-
-
-
-
-
 
 function umbrella(): THREE.Group {
   const g = new THREE.Group();
@@ -339,51 +300,6 @@ export function mergeLayer(models: THREE.Object3D[]): THREE.Group | null {
     out.add(mesh);
   }
   return out;
-}
-
-/**
- * Every footpath as one mesh: a pad per tile plus a strip for each link between neighbours.
- * A link between two levels is a ramp (the stairs), so the walkway reads as one piece.
- * Pieces abut exactly so coplanar tops can't z-fight.
- */
-export function pathMesh(
-  pads: Array<{ x: number; y: number; top: number }>,
-  links: Array<{ x: number; y: number; top: number; dir: 'e' | 's'; to: number }>,
-): THREE.Mesh | null {
-  if (!pads.length) return null;
-  const pos: number[] = [];
-  const lift = 0.02;
-  // Corners in order a, b, c, d around the quad (counter-clockwise seen from above).
-  const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number) =>
-    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
-  for (const p of pads) {
-    const y = p.top + lift;
-    const x0 = p.x + 0.15;
-    const x1 = p.x + 0.85;
-    const z0 = p.y + 0.15;
-    const z1 = p.y + 0.85;
-    quad(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
-  }
-  for (const l of links) {
-    const a = l.top + lift;
-    const b = l.to + lift;
-    if (l.dir === 'e') {
-      // From this pad's east edge to the next pad's west edge.
-      const x0 = l.x + 0.85;
-      const x1 = l.x + 1.15;
-      quad(x0, a, l.y + 0.15, x0, a, l.y + 0.85, x1, b, l.y + 0.85, x1, b, l.y + 0.15);
-    } else {
-      const z0 = l.y + 0.85;
-      const z1 = l.y + 1.15;
-      quad(l.x + 0.15, a, z0, l.x + 0.15, b, z1, l.x + 0.85, b, z1, l.x + 0.85, a, z0);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, mat(PALETTE.path, 'paving'));
-  mesh.receiveShadow = true;
-  return mesh;
 }
 
 /** Light the windows from 0 (day) to 1 (night). Window materials are shared, so this is cheap. */

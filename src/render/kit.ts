@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { frond } from './frond';
 import { withDetail, type Pattern } from './textures';
 
 /**
@@ -449,12 +450,8 @@ export function palmModel(height = 1.2, lean = 0.2): THREE.Group {
     py += Math.cos(a) * h;
   }
   const top = new THREE.Vector3(px, py, 0);
-  for (let i = 0; i < 7; i++) {
-    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.75, 3), mat(i % 2 ? PALETTE.palmLeaf : '#4fae5f'));
-    leaf.geometry.translate(0, 0.37, 0);
-    leaf.position.copy(top);
-    leaf.rotation.set(0, (i / 7) * Math.PI * 2, 1.85 + (i % 3) * 0.12);
-    leaf.rotation.order = 'YXZ';
+  for (let i = 0; i < 8; i++) {
+    const leaf = new THREE.Mesh(frond(0.62 + (i % 3) * 0.07, 0.55 + (i % 3) * 0.16, (i / 8) * Math.PI * 2, py, px, 0), cached({ color: i % 2 ? '#5fb04c' : '#4c9c46', side: THREE.DoubleSide }));
     leaf.castShadow = true;
     g.add(leaf);
   }
