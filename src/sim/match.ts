@@ -55,7 +55,7 @@ export interface Matchable {
 }
 
 export function accessOf(world: World, b: Building): Tile[] {
-  return world.accessTiles(world.tilesOf(b));
+  return world.accessOf(b);
 }
 
 /** Shortest path distance between two buildings' doors (or a building and the dock). */

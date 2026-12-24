@@ -247,6 +247,8 @@ export const GUEST_TYPE_KEYS = Object.keys(GUEST_TYPES) as GuestType[];
 export interface Point {
   x: number;
   z: number;
+  /** The path node this is, if it is one: reaching it moves the guest there. */
+  tile?: Tile;
 }
 
 export type Purpose = 'room' | 'rest' | 'food' | 'activity';
@@ -1727,7 +1729,7 @@ export class Sim {
           // Back to the path they came from.
           g.state = 'walking';
           g.goal = { kind: 'leaveBeach' };
-          g.waypoints = g.tile ? [{ x: g.tile.x + 0.5, z: g.tile.y + 0.5 }] : [];
+          g.waypoints = g.tile ? [this.nodePoint(g.tile)] : [];
           g.wp = 0;
         }
         return;
@@ -1776,7 +1778,9 @@ export class Sim {
         // Passing a tile centre on the grid updates the guest's tile.
         const tx = t.x - 0.5;
         const tz = t.z - 0.5;
-        if (Number.isInteger(tx) && Number.isInteger(tz) && this.world.isPath(tx, tz)) g.tile = { x: tx, y: tz };
+        if (t.tile) {
+          if (this.world.isPath(t.tile.x, t.tile.y)) g.tile = { ...t.tile };
+        } else if (Number.isInteger(tx) && Number.isInteger(tz) && this.world.isPath(tx, tz)) g.tile = { x: tx, y: tz };
       } else {
         g.x += (dx / dist) * budget;
         g.z += (dz / dist) * budget;
@@ -2015,8 +2019,9 @@ export class Sim {
     g.state = 'walking';
     // They reappear at the path tile they went in from (g.tile is unchanged).
     if (g.tile) {
-      g.x = g.tile.x + 0.5;
-      g.z = g.tile.y + 0.5;
+      const n = this.nodePoint(g.tile);
+      g.x = n.x;
+      g.z = n.z;
     }
     this.decide(g);
   }
@@ -2241,7 +2246,10 @@ export class Sim {
 
     const route = this.paths.route(key, goals, from);
     if (!route) return retried ? this.strand(g) : this.teleportToDock(g, goal);
-    const pts: Point[] = [{ x: from.x + 0.5, z: from.y + 0.5 }, ...route.map((t) => ({ x: t.x + 0.5, z: t.y + 0.5 }))];
+    const pts: Point[] = [from, ...route].map((t) => {
+      const n = this.world.nodePos(t);
+      return { x: n.x, z: n.y, tile: { x: t.x, y: t.y } };
+    });
     const end = route.length ? route[route.length - 1] : from;
     if (b) pts.push(this.doorPoint(b, end));
     if (goal.kind === 'dock') pts.push(...this.pierWalk(true).slice(1, 2), this.waitingSpot());
@@ -2269,9 +2277,14 @@ export class Sim {
 
   /** A point just inside the building's edge next to the access tile. */
   private doorPoint(b: Building, access: Tile): Point {
-    const tiles = this.world.tilesOf(b);
-    const inside = tiles.find((t) => Math.abs(t.x - access.x) + Math.abs(t.y - access.y) === 1) ?? tiles[0];
-    return { x: access.x + 0.5 + (inside.x - access.x) * 0.45, z: access.y + 0.5 + (inside.y - access.y) * 0.45 };
+    const p = this.world.doorPoint(b, access);
+    return { x: p.x, z: p.y };
+  }
+
+  /** The point a path node sits at. */
+  private nodePoint(t: Tile): Point {
+    const n = this.world.nodePos(t);
+    return { x: n.x, z: n.y };
   }
 
   private access(b: Building): Tile[] {
@@ -2286,7 +2299,7 @@ export class Sim {
   }
 
   private building(id: number): Building | undefined {
-    return this.world.buildings.find((b) => b.id === id);
+    return this.world.building(id);
   }
 
   /** After the map changes: fix guests whose room, target or path disappeared, and re-route walkers. */

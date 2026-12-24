@@ -1,5 +1,7 @@
 import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeStarts, type Landmark, type Route } from './activities';
 import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, normaliseInterior, summarise, validInterior, type Interior } from './mainBuilding';
+import { inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
+import { MAX_MODULES, MODULES, SIDES, moduleRect, type Module, type ModuleKind, type Side } from './modules';
 import {
   zoneOf,
   BUILDINGS,
@@ -22,6 +24,12 @@ import {
  *  - every path tile is connected to the dock through other path tiles;
  *  - every building touches at least one path tile (and so reaches the dock);
  *  - paths and buildings sit only on land you own.
+ *
+ * Gridless building (Pass 9): the tiles are now only an index (terrain, ownership, "what's
+ * around here"). A path is a chain of nodes, at most one per tile, each sitting anywhere inside
+ * its tile and linked to some of the eight around it. A building can stand at any point and
+ * angle. Anything placed by tile (old saves, missions' own resorts, the playtest bot) is just a
+ * node or a building that happens to sit in the middle.
  *
  * Land (Pass 1): the grid is divided into plots. You start with some and buy the
  * rest; prices rise with each purchase (GDD: base × 1.35 per plot owned).
@@ -118,6 +126,10 @@ export interface Building {
   y: number;
   rot: Rotation;
   builtDay: number;
+  /** Pass 9: the exact centre and angle of a freely placed building (then `rot` is 0). */
+  free?: { x: number; y: number; a: number };
+  /** Pass 9: extra pieces bolted on (see modules.ts). */
+  modules?: Module[];
   /** Room buildings can be stacked (Pass 1); 1 when absent. */
   floors?: number;
   elevator?: boolean;
@@ -159,9 +171,10 @@ export function floorsOf(b: Building): number {
 
 /** Everything spent on a building: its price, extra floors and an elevator. */
 export function investedIn(b: Building): number {
-  if (b.kind === 'mainBuilding' && b.size && b.interior) return mainValue(b.size.w, b.size.h, b.interior);
+  if (b.kind === 'mainBuilding' && b.size && b.interior) return mainValue(b.size.w, b.size.h, b.interior) + (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
   if (BUILDINGS[b.kind].component) return 0;
-  return BUILDINGS[b.kind].cost + (floorsOf(b) - 1) * floorCost(b.kind) + (b.elevator ? ELEVATOR_COST : 0);
+  const extras = (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
+  return BUILDINGS[b.kind].cost + (floorsOf(b) - 1) * floorCost(b.kind) + (b.elevator ? ELEVATOR_COST : 0) + extras;
 }
 
 export interface Tile {
@@ -185,6 +198,20 @@ export interface WorldSnapshot {
   routes?: Route[];
   /** Tiles tagged as beach area (Pass 5). */
   beach?: number[];
+  /** Pass 9: per path tile, its node's offset from the tile's middle (hundredths) and its links. */
+  nodes?: { dx: number[]; dy: number[]; links: number[] };
+}
+
+/** Pass 9: a stroke of the path tool, worked out but not yet built. */
+export interface PathPlan {
+  /** Nodes to add, in order, and the point each sits at. */
+  add: Array<Tile & { px: number; py: number }>;
+  links: Array<[Tile, Tile]>;
+  /** Every point along the way, reused nodes included, for the preview. */
+  line: Pt[];
+  cost: number;
+  /** Why it stops short of where the stroke went, if it does. */
+  stopped: string | null;
 }
 
 const OK: Result = { ok: true };
@@ -197,6 +224,18 @@ const NEIGHBOURS: ReadonlyArray<[number, number]> = [
   [0, -1],
 ];
 
+/** The eight ways a path node can link; a direction's opposite is its index ^ 1. */
+export const LINK_DIRS: ReadonlyArray<[number, number]> = [...NEIGHBOURS, [1, 1], [-1, -1], [1, -1], [-1, 1]];
+
+/** Half the width of a footpath, in tiles. */
+export const PATH_HALF = 0.36;
+/** A building needs a path at most this far from its walls; a short walkway joins them. */
+export const ACCESS_REACH = 1.6;
+/** Levelling a tile of sloping ground under a new building. */
+export const LEVEL_COST = 60;
+/** A path stroke starts from a node at most this far away. */
+const PATH_SNAP = 1.3;
+
 export class World {
   size: number;
   layout: Layout;
@@ -205,6 +244,10 @@ export class World {
   private nextId = 1;
   /** Path flag per tile, indexed y * size + x. */
   private paths: Uint8Array;
+  /** Pass 9: each node's offset from its tile's middle, and a bit per LINK_DIRS it joins. */
+  private nodeDx: Float32Array;
+  private nodeDy: Float32Array;
+  private links: Uint8Array;
   /** Building id per tile, 0 = none. */
   private occ: Int32Array;
   /** Land flag per tile (inside an owned plot). */
@@ -233,11 +276,14 @@ export class World {
     this.size = layout.size;
     this.money = money;
     this.paths = new Uint8Array(0);
+    this.nodeDx = new Float32Array(0);
+    this.nodeDy = new Float32Array(0);
+    this.links = new Uint8Array(0);
     this.occ = new Int32Array(0);
     this.land = new Uint8Array(0);
     this.applyLayout(this.layout);
     const dock = this.dock;
-    this.paths[this.idx(dock.x, dock.y)] = 1;
+    this.setNode(dock.x, dock.y);
   }
 
   /** Size the grids for a layout and decode its terrain, heights and plots. */
@@ -247,6 +293,9 @@ export class World {
     const cells = this.size * this.size;
     if (this.paths.length !== cells) {
       this.paths = new Uint8Array(cells);
+      this.nodeDx = new Float32Array(cells);
+      this.nodeDy = new Float32Array(cells);
+      this.links = new Uint8Array(cells);
       this.occ = new Int32Array(cells);
       this.land = new Uint8Array(cells);
     }
@@ -309,8 +358,48 @@ export class World {
     for (let i = 0; i < this.land.length; i++) this.land[i] = owned.has(this.plotIdx[i]) && GROUND.has(this.terrain[i]) ? 1 : 0;
   }
 
+  private list: Building[] | null = null;
+
+  /** Every building, in the order they were built. Don't change the array. */
   get buildings(): Building[] {
-    return [...this.buildingsById.values()];
+    return (this.list ??= [...this.buildingsById.values()]);
+  }
+
+  private putBuilding(b: Building): void {
+    this.buildingsById.set(b.id, b);
+    this.list = null;
+  }
+
+  private dropBuilding(id: number): void {
+    this.buildingsById.delete(id);
+    this.list = null;
+  }
+
+  /** Mark the tiles buildings and their modules stand on. */
+  private syncOcc(): void {
+    this.occ.fill(0);
+    const solid = this.buildings.filter((b) => b.parentId === undefined);
+    for (const b of solid)
+      for (const r of this.rectsOf(b).slice(1))
+        for (const t of rasterRect(r)) if (this.inBounds(t.x, t.y)) this.occ[this.idx(t.x, t.y)] = b.id;
+    // The buildings themselves last: they win a tile they share with a neighbour's terrace.
+    for (const b of solid) for (const t of this.tilesOf(b)) if (this.inBounds(t.x, t.y)) this.occ[this.idx(t.x, t.y)] = b.id;
+  }
+
+  /** Buildings on jungle clear it, and level the ground they stand on. */
+  private settle(b: Building): void {
+    const level = b.free ? this.heightAt(Math.floor(b.free.x), Math.floor(b.free.y)) : null;
+    for (const t of this.rectsOf(b).flatMap((r, i) => (i === 0 ? this.tilesOf(b) : rasterRect(r)))) {
+      if (!this.inBounds(t.x, t.y)) continue;
+      const i = this.idx(t.x, t.y);
+      if (this.terrain[i] === JUNGLE) this.terrain[i] = GRASS;
+      if (level !== null && !this.paths[i]) this.heights[i] = level;
+    }
+    this.syncOcc();
+  }
+
+  building(id: number): Building | undefined {
+    return this.buildingsById.get(id);
   }
 
   // ---------- queries ----------
@@ -353,9 +442,57 @@ export class World {
     return this.inBounds(x, y) ? this.plotIdx[this.idx(x, y)] : -1;
   }
 
-  /** Two neighbouring path tiles connect if they're at most one level apart (stairs). */
+  /** Do two neighbouring path nodes join up? */
   linked(ax: number, ay: number, bx: number, by: number): boolean {
-    return this.isPath(ax, ay) && this.isPath(bx, by) && Math.abs(this.heightAt(ax, ay) - this.heightAt(bx, by)) <= 1;
+    if (!this.isPath(ax, ay)) return false;
+    const d = LINK_DIRS.findIndex(([dx, dy]) => dx === bx - ax && dy === by - ay);
+    return d >= 0 && (this.links[this.idx(ax, ay)] & (1 << d)) !== 0;
+  }
+
+  /** The nodes a path node joins, as bits over LINK_DIRS. */
+  linkBits(x: number, y: number): number {
+    return this.isPath(x, y) ? this.links[this.idx(x, y)] : 0;
+  }
+
+  /** Where a tile's path node sits on the map. */
+  nodePos(t: Tile): Pt {
+    if (!this.inBounds(t.x, t.y)) return { x: t.x + 0.5, y: t.y + 0.5 };
+    const i = this.idx(t.x, t.y);
+    return { x: t.x + 0.5 + this.nodeDx[i], y: t.y + 0.5 + this.nodeDy[i] };
+  }
+
+  private setNode(x: number, y: number, px = x + 0.5, py = y + 0.5): void {
+    const i = this.idx(x, y);
+    this.paths[i] = 1;
+    this.nodeDx[i] = Math.round(Math.max(-0.49, Math.min(0.49, px - x - 0.5)) * 100) / 100;
+    this.nodeDy[i] = Math.round(Math.max(-0.49, Math.min(0.49, py - y - 0.5)) * 100) / 100;
+    this.links[i] = 0;
+  }
+
+  private clearNode(x: number, y: number): void {
+    const i = this.idx(x, y);
+    LINK_DIRS.forEach(([dx, dy], d) => {
+      if (this.links[i] & (1 << d)) this.links[this.idx(x + dx, y + dy)] &= ~(1 << (d ^ 1));
+    });
+    this.paths[i] = 0;
+    this.links[i] = 0;
+    this.nodeDx[i] = 0;
+    this.nodeDy[i] = 0;
+  }
+
+  /** Join two neighbouring nodes, if it's no steeper than one level. */
+  private link(a: Tile, b: Tile): boolean {
+    const d = LINK_DIRS.findIndex(([dx, dy]) => dx === b.x - a.x && dy === b.y - a.y);
+    if (d < 0 || !this.isPath(a.x, a.y) || !this.isPath(b.x, b.y)) return false;
+    if (Math.abs(this.heightAt(a.x, a.y) - this.heightAt(b.x, b.y)) > 1) return false;
+    this.links[this.idx(a.x, a.y)] |= 1 << d;
+    this.links[this.idx(b.x, b.y)] |= 1 << (d ^ 1);
+    return true;
+  }
+
+  /** Join a node to the ones beside it, the way paths laid tile by tile do. */
+  private linkSides(x: number, y: number): void {
+    for (const [dx, dy] of NEIGHBOURS) if (this.isPath(x + dx, y + dy)) this.link({ x, y }, { x: x + dx, y: y + dy });
   }
 
   isPath(x: number, y: number): boolean {
@@ -458,10 +595,73 @@ export class World {
   tilesOf(b: Building): Tile[] {
     const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
     const at = p ?? b;
+    if (at.free) return rasterRect(this.rectOf(at));
     const { w, h } = this.sizeOf(at);
     const out: Tile[] = [];
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) out.push({ x: at.x + dx, y: at.y + dy });
     return out;
+  }
+
+  /** Where a building stands: its centre, size and angle (a wing's is its Main Building's). */
+  rectOf(b: Building): Rect {
+    const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
+    const at = p ?? b;
+    if (at.free) return { ...at.free, ...(at.size ?? { w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h }) };
+    const s = this.sizeOf(at);
+    const centre = { x: at.x + s.w / 2, y: at.y + s.h / 2 };
+    if (at.size) return { ...centre, ...at.size, a: 0 };
+    return { ...centre, w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h, a: -at.rot * (Math.PI / 2) };
+  }
+
+  /** The building and the modules that stand beside it. */
+  rectsOf(b: Building): Rect[] {
+    const base = this.rectOf(b);
+    const out = [base];
+    for (const m of b.modules ?? []) {
+      const r = moduleRect(base, m);
+      if (r) out.push(r);
+    }
+    return out;
+  }
+
+  /** The building standing at an exact point (modules count), or none. */
+  buildingAtPoint(px: number, py: number, margin = 0): Building | undefined {
+    let best: Building | undefined;
+    for (const b of this.buildings)
+      if (b.parentId === undefined && this.rectsOf(b).some((r) => inRect(r, px, py, margin))) {
+        // Small things win over the big building they lean on.
+        if (!best || BUILDINGS[b.kind].decor) best = b;
+      }
+    return best;
+  }
+
+  /** Path nodes guests can reach a building from. */
+  accessOf(b: Building): Tile[] {
+    const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
+    const at = p ?? b;
+    return at.free ? this.nodesNear(this.rectOf(at), this.heightAt(Math.floor(at.free.x), Math.floor(at.free.y))) : this.accessTiles(this.tilesOf(at));
+  }
+
+  /** Path nodes within walkway reach of a rectangle, and at most one level from it. */
+  private nodesNear(r: Rect, level: number, reach = ACCESS_REACH): Tile[] {
+    const span = Math.ceil(Math.hypot(r.w, r.h) / 2 + reach);
+    const out: Array<Tile & { d: number }> = [];
+    for (let y = Math.floor(r.y) - span; y <= r.y + span; y++)
+      for (let x = Math.floor(r.x) - span; x <= r.x + span; x++) {
+        if (!this.isPath(x, y) || Math.abs(this.heightAt(x, y) - level) > 1) continue;
+        const n = this.nodePos({ x, y });
+        const d = rectDistance(r, n.x, n.y);
+        if (d <= reach) out.push({ x, y, d });
+      }
+    // A long wall can reach many nodes; the closest few are its doors.
+    return out.sort((a, b) => a.d - b.d).slice(0, 8).map(({ x, y }) => ({ x, y }));
+  }
+
+  /** Where guests step in when they come from a path node: at the nearest wall. */
+  doorPoint(b: Building, from: Tile): Pt {
+    const n = this.nodePos(from);
+    const r = this.rectOf(b);
+    return nearestOnRect({ ...r, w: r.w + 0.1, h: r.h + 0.1 }, n.x, n.y);
   }
 
   /** The wings of a Main Building. */
@@ -513,12 +713,8 @@ export class World {
     const h = Math.abs(y1 - y0) + 1;
     const b: Building = { id: this.nextId++, kind: 'mainBuilding', x, y, rot: 0, builtDay: this.day, size: { w, h }, interior: emptyInterior(), floors: 1 };
     this.money -= check.cost!;
-    this.buildingsById.set(b.id, b);
-    for (const t of this.tilesOf(b)) {
-      const i = this.idx(t.x, t.y);
-      this.occ[i] = b.id;
-      if (this.terrain[i] === JUNGLE) this.terrain[i] = GRASS;
-    }
+    this.putBuilding(b);
+    this.settle(b);
     this.emit();
     return { ok: true, building: b };
   }
@@ -556,9 +752,9 @@ export class World {
     for (const [kind, units] of want) {
       const wing = wings.find((x) => x.kind === kind);
       if (units > 0 && !wing)
-        this.buildingsById.set(this.nextId, { id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: id, units, condition: b.condition });
+        this.putBuilding({ id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: id, units, condition: b.condition });
       else if (units > 0 && wing) wing.units = units;
-      else if (wing) this.buildingsById.delete(wing.id);
+      else if (wing) this.dropBuilding(wing.id);
     }
     this.emit();
     return { ok: true, cost };
@@ -627,6 +823,373 @@ export class World {
     return OK;
   }
 
+  // ---------- gridless building (Pass 9) ----------
+
+  /** Is the ground under a rectangle fit to build on? `ignore` is the building being moved. */
+  private groundFor(r: Rect, level: number, ignore?: Building): Result {
+    for (const t of touchedTiles(r)) {
+      if (!this.inBounds(t.x, t.y)) return fail('Outside the island');
+      if (!this.isGround(t.x, t.y)) return fail('That’s water');
+      if (!this.isLand(t.x, t.y)) return fail('Buy this land first');
+      if (this.terrain[this.idx(t.x, t.y)] === ROCK) return fail('Too rocky to build');
+      if (Math.abs(this.heightAt(t.x, t.y) - level) > 1) return fail('Too steep here');
+    }
+    if (this.landmarks.some((l) => inRect(r, l.x + 0.5, l.y + 0.5))) return fail('That’s a landmark: it stays');
+    if (this.pathWithin(r, PATH_HALF - 0.08)) return fail('Blocked by a path');
+    for (const b of this.buildings)
+      if (b !== ignore && b.parentId === undefined && this.rectsOf(b).some((q) => overlaps(q, r))) return fail('Blocked by a building');
+    return OK;
+  }
+
+  /** Does any footpath come closer to a rectangle than `gap`? */
+  private pathWithin(r: Rect, gap: number): boolean {
+    const span = Math.ceil(Math.hypot(r.w, r.h) / 2 + gap) + 1;
+    for (let y = Math.floor(r.y) - span; y <= r.y + span; y++)
+      for (let x = Math.floor(r.x) - span; x <= r.x + span; x++) {
+        if (!this.isPath(x, y)) continue;
+        const a = this.nodePos({ x, y });
+        if (rectDistance(r, a.x, a.y) < gap) return true;
+        const bits = this.links[this.idx(x, y)];
+        for (let d = 0; d < 8; d += 2) {
+          if (!(bits & (1 << d))) continue;
+          const b = this.nodePos({ x: x + LINK_DIRS[d][0], y: y + LINK_DIRS[d][1] });
+          if (segmentDistance(r, a.x, a.y, b.x, b.y) < gap) return true;
+        }
+      }
+    return false;
+  }
+
+  /** The rectangle a building would cover with its centre at (cx, cy), modules left out. */
+  freeRect(kind: BuildingKind, cx: number, cy: number, a: number, size?: { w: number; h: number }): Rect {
+    return { x: cx, y: cy, w: size?.w ?? BUILDINGS[kind].w, h: size?.h ?? BUILDINGS[kind].h, a };
+  }
+
+  /** Clearing jungle and levelling slopes under a rectangle. */
+  groundworkCost(r: Rect): number {
+    const level = this.heightAt(Math.floor(r.x), Math.floor(r.y));
+    let cost = 0;
+    for (const t of rasterRect(r)) {
+      if (this.terrainAt(t.x, t.y) === 'j') cost += JUNGLE_CLEAR_COST;
+      if (this.heightAt(t.x, t.y) !== level) cost += LEVEL_COST;
+    }
+    return cost;
+  }
+
+  /** What putting a building here costs (moving it, if it's one you already have). */
+  freeCost(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building): number {
+    const work = this.groundworkCost(this.freeRect(kind, cx, cy, a));
+    return work + (moving ? this.moveCost(moving.id) : BUILDINGS[kind].cost);
+  }
+
+  /** Can a building stand with its centre at any point and at any angle? */
+  canPlaceFree(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building): Result {
+    const gate = moving ? null : this.gate?.(kind);
+    if (gate && !gate.ok) return gate;
+    const def = BUILDINGS[kind];
+    const r = this.freeRect(kind, cx, cy, a);
+    const level = this.heightAt(Math.floor(cx), Math.floor(cy));
+    const ground = this.groundFor(r, level, moving);
+    if (!ground.ok) return ground;
+    for (const m of moving?.modules ?? []) {
+      const q = moduleRect(r, m);
+      const ok = q ? this.groundFor(q, level, moving) : OK;
+      if (!ok.ok) return ok;
+    }
+    const tiles = rasterRect(r);
+    const zone = zoneOf(kind);
+    if (zone === 'beach' && !tiles.every((t) => this.isBeach(t.x, t.y))) return fail('Goes on the beach area');
+    if (zone === 'inland' && tiles.some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
+    if (def.family !== 'decor' && !def.passive && !this.nodesNear(r, level).length) return fail('Must be near a path');
+    if (zone === 'beach' && def.passive && !this.beachReached()) return fail('Lay a path to the beach first');
+    if (def.decor?.sand && !tiles.every((t) => this.terrainAt(t.x, t.y) === 's' || !this.layout.terrain)) return fail('Goes on the sand');
+    if (def.coast && !tiles.some((t) => NEIGHBOURS.some(([dx, dy]) => this.isShore(t.x + dx, t.y + dy)))) return fail('Must be on the shore');
+    if (this.money < this.freeCost(kind, cx, cy, a, moving)) return fail('Not enough coins');
+    return OK;
+  }
+
+  private anchor(r: Rect): Tile {
+    return { x: Math.max(0, Math.round(r.x - r.w / 2)), y: Math.max(0, Math.round(r.y - r.h / 2)) };
+  }
+
+  placeFree(kind: BuildingKind, cx: number, cy: number, a: number): Result & { building?: Building } {
+    const check = this.canPlaceFree(kind, cx, cy, a);
+    if (!check.ok) return check;
+    this.money -= this.freeCost(kind, cx, cy, a);
+    const at = this.anchor(this.freeRect(kind, cx, cy, a));
+    const b: Building = { id: this.nextId++, kind, ...at, rot: 0, builtDay: this.day, free: { x: cx, y: cy, a } };
+    this.putBuilding(b);
+    this.settle(b);
+    this.emit();
+    return { ok: true, building: b };
+  }
+
+  canMoveFree(id: number, cx: number, cy: number, a: number): Result {
+    const b = this.buildingsById.get(id);
+    if (!b) return fail('No building there');
+    if (BUILDINGS[b.kind].fixed) return fail('This one stays where it is');
+    if (BUILDINGS[b.kind].drawn || BUILDINGS[b.kind].component) return fail('Too big to move: bulldoze and redraw it');
+    return this.canPlaceFree(b.kind, cx, cy, a, b);
+  }
+
+  moveFree(id: number, cx: number, cy: number, a: number): Result {
+    const check = this.canMoveFree(id, cx, cy, a);
+    if (!check.ok) return check;
+    const b = this.buildingsById.get(id)!;
+    this.money -= this.freeCost(b.kind, cx, cy, a, b);
+    Object.assign(b, this.anchor(this.freeRect(b.kind, cx, cy, a)), { rot: 0, free: { x: cx, y: cy, a } });
+    this.settle(b);
+    this.routesByHub.delete(id);
+    this.emit();
+    return OK;
+  }
+
+  /** A Main Building's walls as a rectangle at any point and angle (whole tiles in size). */
+  canPlaceMainFree(r: Rect): Result & { cost?: number } {
+    if (!this.mainBuildingAllowed) return fail('Only on the bigger islands');
+    if (this.buildings.some((b) => b.kind === 'mainBuilding')) return fail('One Main Building per resort');
+    if (r.w < MAIN_MIN || r.h < MAIN_MIN) return fail(`At least ${MAIN_MIN}×${MAIN_MIN} tiles`);
+    if (Math.max(r.w, r.h) > MAIN_MAX_W || Math.min(r.w, r.h) > MAIN_MAX_H) return fail(`At most ${MAIN_MAX_W}×${MAIN_MAX_H} tiles`);
+    const level = this.heightAt(Math.floor(r.x), Math.floor(r.y));
+    const ground = this.groundFor(r, level);
+    if (!ground.ok) return ground;
+    if (rasterRect(r).some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
+    if (!this.nodesNear(r, level).length) return fail('Must be near a path');
+    const cost = r.w * r.h * SHELL_TILE + this.groundworkCost(r);
+    if (this.money < cost) return fail('Not enough coins');
+    return { ok: true, cost };
+  }
+
+  placeMainFree(r: Rect): Result & { building?: Building } {
+    const check = this.canPlaceMainFree(r);
+    if (!check.ok) return check;
+    this.money -= check.cost!;
+    const b: Building = {
+      id: this.nextId++,
+      kind: 'mainBuilding',
+      ...this.anchor(r),
+      rot: 0,
+      builtDay: this.day,
+      free: { x: r.x, y: r.y, a: r.a },
+      size: { w: r.w, h: r.h },
+      interior: emptyInterior(),
+      floors: 1,
+    };
+    this.putBuilding(b);
+    this.settle(b);
+    this.emit();
+    return { ok: true, building: b };
+  }
+
+  /** The nearest point on the footpaths, with the way the path runs there. */
+  nearestPath(px: number, py: number, reach: number): (Pt & { d: number; angle: number; tile: Tile }) | null {
+    let best: (Pt & { d: number; angle: number; tile: Tile }) | null = null;
+    const span = Math.ceil(reach) + 1;
+    for (let y = Math.floor(py) - span; y <= py + span; y++)
+      for (let x = Math.floor(px) - span; x <= px + span; x++) {
+        if (!this.isPath(x, y)) continue;
+        const a = this.nodePos({ x, y });
+        const bits = this.links[this.idx(x, y)];
+        const try_ = (p: Pt, angle: number, tile: Tile) => {
+          const d = Math.hypot(p.x - px, p.y - py);
+          if (d <= reach && (!best || d < best.d - 1e-9)) best = { x: p.x, y: p.y, d, angle, tile };
+        };
+        if (!bits) try_(a, 0, { x, y });
+        for (let d = 0; d < 8; d++) {
+          if (!(bits & (1 << d))) continue;
+          const to = { x: x + LINK_DIRS[d][0], y: y + LINK_DIRS[d][1] };
+          const b = this.nodePos(to);
+          const p = nearestOnSegment(a.x, a.y, b.x, b.y, px, py);
+          try_(p, Math.atan2(b.y - a.y, b.x - a.x), p.t < 0.5 ? { x, y } : to);
+        }
+      }
+    return best;
+  }
+
+  /** The path node nearest to a point. */
+  nearestNode(px: number, py: number, reach: number): Tile | null {
+    let best: Tile | null = null;
+    let bd = reach;
+    const span = Math.ceil(reach) + 1;
+    for (let y = Math.floor(py) - span; y <= py + span; y++)
+      for (let x = Math.floor(px) - span; x <= px + span; x++) {
+        if (!this.isPath(x, y)) continue;
+        const n = this.nodePos({ x, y });
+        const d = Math.hypot(n.x - px, n.y - py);
+        if (d <= bd) {
+          bd = d;
+          best = { x, y };
+        }
+      }
+    return best;
+  }
+
+  /** Why a path can't run through a point, or null if it can. */
+  private pathBlock(from: Pt, x: number, y: number, to: Pt): string | null {
+    if (!this.inBounds(x, y)) return 'Outside the island';
+    if (!this.isGround(x, y)) return 'That’s water';
+    if (!this.isLand(x, y)) return 'Buy this land first';
+    if (this.terrain[this.idx(x, y)] === ROCK) return 'Too rocky for a path';
+    for (const b of this.buildings) {
+      if (b.parentId !== undefined || Math.abs(b.x - x) > 14 || Math.abs(b.y - y) > 14) continue;
+      if (this.rectsOf(b).some((r) => segmentDistance(r, from.x, from.y, to.x, to.y) < PATH_HALF - 0.08)) return 'Blocked by a building';
+    }
+    return null;
+  }
+
+  /**
+   * Work out the path a stroke would lay: it starts from the footpath nearest to where the
+   * stroke began, follows it with a node per tile, joins any path it meets, and stops at the
+   * first thing in the way.
+   */
+  planPath(stroke: Pt[]): PathPlan {
+    const plan: PathPlan = { add: [], links: [], line: [], cost: 0, stopped: null };
+    if (!stroke.length) return plan;
+    const start = this.nearestNode(stroke[0].x, stroke[0].y, PATH_SNAP);
+    if (!start) return { ...plan, stopped: 'Paths must lead back to the dock' };
+    const origin = this.nodePos(start);
+    // Fine samples along the stroke, gathered per tile.
+    const runs: Array<{ x: number; y: number; pts: Pt[] }> = [{ ...start, pts: [origin] }];
+    let from = origin;
+    for (const p of stroke) {
+      const n = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / 0.08));
+      for (let i = 1; i <= n; i++) {
+        const q = { x: from.x + ((p.x - from.x) * i) / n, y: from.y + ((p.y - from.y) * i) / n };
+        const last = runs[runs.length - 1];
+        const tx = Math.floor(q.x);
+        const ty = Math.floor(q.y);
+        if (last.x === tx && last.y === ty) last.pts.push(q);
+        else runs.push({ x: tx, y: ty, pts: [q] });
+      }
+      from = p;
+    }
+    // Clipping a tile's corner needs no node of its own.
+    for (let i = runs.length - 2; i > 0; i--) {
+      const a = runs[i - 1];
+      const b = runs[i + 1];
+      if (runs[i].pts.length < 5 && Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1) runs.splice(i, 1);
+    }
+    const planned = new Map<number, Pt>();
+    const heightOk = (a: Tile, b: Tile) => Math.abs(this.heightAt(a.x, a.y) - this.heightAt(b.x, b.y)) <= 1;
+    let prev: Tile = start;
+    let prevPos = origin;
+    plan.line.push(origin);
+    for (const run of runs.slice(1)) {
+      if (run.x === prev.x && run.y === prev.y) continue;
+      const tile = { x: run.x, y: run.y };
+      const known = this.inBounds(run.x, run.y) ? (planned.get(this.idx(run.x, run.y)) ?? (this.isPath(run.x, run.y) ? this.nodePos(tile) : null)) : null;
+      const last = run === runs[runs.length - 1];
+      const at = known ?? run.pts[last ? run.pts.length - 1 : Math.floor(run.pts.length / 2)];
+      const joined = known && this.linked(prev.x, prev.y, tile.x, tile.y);
+      const block = joined ? null : (this.pathBlock(prevPos, run.x, run.y, at) ?? (heightOk(prev, tile) ? null : 'Too steep: climb one level at a time'));
+      if (block) {
+        plan.stopped = block;
+        break;
+      }
+      if (!known) {
+        if (this.money < plan.cost + PATH_COST) {
+          plan.stopped = 'Not enough coins';
+          break;
+        }
+        plan.add.push({ ...tile, px: at.x, py: at.y });
+        plan.cost += PATH_COST;
+        planned.set(this.idx(run.x, run.y), at);
+      }
+      if (!joined) plan.links.push([prev, tile]);
+      plan.line.push(at);
+      prev = tile;
+      prevPos = at;
+    }
+    // Ending right beside another path joins it, so loops close.
+    if (plan.add.length && planned.has(this.idx(prev.x, prev.y))) {
+      let best: Tile | null = null;
+      let bd = 1.05;
+      for (const [dx, dy] of LINK_DIRS) {
+        const t = { x: prev.x + dx, y: prev.y + dy };
+        if (!this.isPath(t.x, t.y) || !heightOk(prev, t)) continue;
+        const n = this.nodePos(t);
+        const d = Math.hypot(n.x - prevPos.x, n.y - prevPos.y);
+        if (d < bd && !this.pathBlock(prevPos, t.x, t.y, n)) {
+          bd = d;
+          best = t;
+        }
+      }
+      if (best && !plan.links.some(([a, b]) => [a, b].some((t) => t.x === best!.x && t.y === best!.y))) {
+        plan.links.push([prev, best]);
+        plan.line.push(this.nodePos(best));
+      }
+    }
+    return plan;
+  }
+
+  /** Lay the path a stroke describes (see planPath). */
+  drawPath(stroke: Pt[]): Result & { plan?: PathPlan } {
+    const plan = this.planPath(stroke);
+    if (!plan.add.length && !plan.links.length) return fail(plan.stopped ?? 'Already a path');
+    for (const n of plan.add) this.setNode(n.x, n.y, n.px, n.py);
+    for (const [a, b] of plan.links) this.link(a, b);
+    // Two paths crossing between nodes meet there.
+    for (const [a, b] of plan.links) {
+      if (a.x === b.x || a.y === b.y) continue;
+      const c = { x: a.x, y: b.y };
+      const d = { x: b.x, y: a.y };
+      if (this.linked(c.x, c.y, d.x, d.y)) {
+        this.link(a, c);
+        this.link(b, d);
+      }
+    }
+    this.money -= plan.cost;
+    this.emit();
+    return { ok: true, plan };
+  }
+
+  // ---------- modules (Pass 9) ----------
+
+  canAddModule(id: number, kind: ModuleKind): Result & { side?: Side } {
+    const b = this.buildingsById.get(id);
+    if (!b) return fail('No building there');
+    const def = MODULES[kind];
+    if (!def.fits(b.kind)) return fail('Doesn’t fit this building');
+    const have = b.modules ?? [];
+    if (have.some((m) => m.kind === kind)) return fail('It already has one');
+    if (have.length >= MAX_MODULES) return fail(`${MAX_MODULES} modules is the limit`);
+    if (def.place === 'roof' && have.some((m) => MODULES[m.kind].place === 'roof')) return fail('The roof is taken');
+    if (this.money < def.cost) return fail('Not enough coins');
+    if (def.place !== 'ground') return OK;
+    const base = this.rectOf(b);
+    const level = this.heightAt(Math.floor(base.x), Math.floor(base.y));
+    let why = 'No free side';
+    for (const side of SIDES) {
+      if (have.some((m) => m.side === side)) continue;
+      const ok = this.groundFor(moduleRect(base, { kind, side })!, level, b);
+      if (ok.ok) return { ok: true, side };
+      why = `No room beside it: ${ok.reason.toLowerCase()}`;
+    }
+    return fail(why);
+  }
+
+  addModule(id: number, kind: ModuleKind): Result {
+    const check = this.canAddModule(id, kind);
+    if (!check.ok) return check;
+    const b = this.buildingsById.get(id)!;
+    this.money -= MODULES[kind].cost;
+    b.modules = [...(b.modules ?? []), check.side ? { kind, side: check.side } : { kind }];
+    this.settle(b);
+    this.emit();
+    return OK;
+  }
+
+  /** Take a module off again, for part of its price. */
+  removeModule(id: number, kind: ModuleKind): Result {
+    const b = this.buildingsById.get(id);
+    if (!b?.modules?.some((m) => m.kind === kind)) return fail('Nothing to take off');
+    b.modules = b.modules.filter((m) => m.kind !== kind);
+    if (!b.modules.length) delete b.modules;
+    this.money += Math.floor(MODULES[kind].cost * DEMOLISH_REFUND);
+    this.syncOcc();
+    this.emit();
+    return OK;
+  }
+
   /** The Welcome Center goes next to the pier at the start of every resort (free, fixed). */
   placeWelcomeCenter(): Building | null {
     if (this.buildings.some((b) => b.kind === 'welcomeCenter')) return null;
@@ -688,15 +1251,11 @@ export class World {
     if (!check.ok) return check;
     const b = this.buildingsById.get(id)!;
     this.money -= this.moveCost(id) + this.buildCost(b.kind, x, y, rot) - BUILDINGS[b.kind].cost;
-    for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = 0;
     b.x = x;
     b.y = y;
     b.rot = rot;
-    for (const t of this.footprintTiles(b.kind, x, y, rot)) {
-      const i = this.idx(t.x, t.y);
-      this.occ[i] = b.id;
-      if (this.terrain[i] === JUNGLE) this.terrain[i] = GRASS;
-    }
+    delete b.free;
+    this.settle(b);
     this.routesByHub.delete(id);
     this.emit();
     return OK;
@@ -737,12 +1296,8 @@ export class World {
     if (!check.ok) return check;
     const b: Building = { id: this.nextId++, kind, x, y, rot, builtDay: this.day };
     this.money -= this.buildCost(kind, x, y, rot);
-    this.buildingsById.set(b.id, b);
-    for (const t of this.footprintTiles(kind, x, y, rot)) {
-      const i = this.idx(t.x, t.y);
-      this.occ[i] = b.id;
-      if (this.terrain[i] === JUNGLE) this.terrain[i] = GRASS;
-    }
+    this.putBuilding(b);
+    this.settle(b);
     this.emit();
     return { ok: true, building: b };
   }
@@ -751,9 +1306,9 @@ export class World {
     const b = this.buildingsById.get(id);
     if (!b) return fail('No building there');
     if (b.parentId !== undefined) return fail('Change it in the floor plan');
-    for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = 0;
-    for (const wing of this.wingsOf(id)) this.buildingsById.delete(wing.id);
-    this.buildingsById.delete(id);
+    for (const wing of this.wingsOf(id)) this.dropBuilding(wing.id);
+    this.dropBuilding(id);
+    this.syncOcc();
     this.routesByHub.delete(id);
     this.money += Math.floor(investedIn(b) * DEMOLISH_REFUND);
     this.emit();
@@ -936,7 +1491,8 @@ export class World {
   placePath(x: number, y: number): Result {
     const check = this.canPlacePath(x, y);
     if (!check.ok) return check;
-    this.paths[this.idx(x, y)] = 1;
+    this.setNode(x, y);
+    this.linkSides(x, y);
     this.money -= PATH_COST;
     this.emit();
     return OK;
@@ -952,8 +1508,8 @@ export class World {
       const reach = this.reachableFromDock();
       for (const t of this.pathTiles())
         if (!reach.has(this.idx(t.x, t.y))) return fail('That would cut paths off from the dock');
-      for (const b of this.buildingsById.values())
-        if (BUILDINGS[b.kind].family !== 'decor' && this.accessTiles(this.tilesOf(b)).length === 0)
+      for (const b of this.buildings)
+        if (BUILDINGS[b.kind].family !== 'decor' && this.accessOf(b).length === 0)
           return fail(`${BUILDINGS[b.kind].name} would lose its path`);
       return OK;
     } finally {
@@ -964,7 +1520,7 @@ export class World {
   removePath(x: number, y: number): Result {
     const check = this.canRemovePath(x, y);
     if (!check.ok) return check;
-    this.paths[this.idx(x, y)] = 0;
+    this.clearNode(x, y);
     this.money += Math.floor(PATH_COST * DEMOLISH_REFUND);
     this.emit();
     return OK;
@@ -987,11 +1543,13 @@ export class World {
     const queue: Tile[] = [dock];
     seen.add(this.idx(dock.x, dock.y));
     while (queue.length) {
-      const t = queue.shift()!;
-      for (const [dx, dy] of NEIGHBOURS) {
-        const nx = t.x + dx;
-        const ny = t.y + dy;
-        if (!this.linked(t.x, t.y, nx, ny)) continue;
+      const t = queue.pop()!;
+      const bits = this.links[this.idx(t.x, t.y)];
+      for (let d = 0; d < 8; d++) {
+        if (!(bits & (1 << d))) continue;
+        const nx = t.x + LINK_DIRS[d][0];
+        const ny = t.y + LINK_DIRS[d][1];
+        if (!this.isPath(nx, ny)) continue;
         const i = this.idx(nx, ny);
         if (seen.has(i)) continue;
         seen.add(i);
@@ -1006,11 +1564,15 @@ export class World {
   snapshot(): WorldSnapshot {
     const paths: number[] = [];
     this.paths.forEach((v, i) => v && paths.push(i));
+    // Plain tile-by-tile networks need no extra data: their links follow from the tiles.
+    const plain = paths.every((i) => !this.nodeDx[i] && !this.nodeDy[i] && this.links[i] === this.sideBits(i));
+    let heights = '';
+    if (this.layout.heights) for (const h of this.heights) heights += h;
     let terrain = '';
     if (this.layout.terrain) for (let i = 0; i < this.terrain.length; i++) terrain += String.fromCharCode(this.terrain[i]);
     return {
       version: 3,
-      layout: { ...structuredClone(this.layout), ...(this.layout.terrain ? { terrain } : {}) },
+      layout: { ...structuredClone(this.layout), ...(this.layout.terrain ? { terrain } : {}), ...(this.layout.heights ? { heights } : {}) },
       size: this.size,
       money: this.money,
       day: this.day,
@@ -1019,7 +1581,27 @@ export class World {
       buildings: this.buildings.map((b) => structuredClone(b)),
       routes: this.routes.map((r) => ({ ...r, tiles: r.tiles.map((t) => ({ ...t })) })),
       beach: [...this.beach].flatMap((v, i) => (v ? [i] : [])),
+      ...(plain
+        ? {}
+        : {
+            nodes: {
+              dx: paths.map((i) => Math.round(this.nodeDx[i] * 100)),
+              dy: paths.map((i) => Math.round(this.nodeDy[i] * 100)),
+              links: paths.map((i) => this.links[i]),
+            },
+          }),
     };
+  }
+
+  /** The links a node has when paths are laid tile by tile. */
+  private sideBits(i: number): number {
+    const x = i % this.size;
+    const y = (i - x) / this.size;
+    let bits = 0;
+    NEIGHBOURS.forEach(([dx, dy], d) => {
+      if (this.isPath(x + dx, y + dy) && Math.abs(this.heightAt(x + dx, y + dy) - this.heightAt(x, y)) <= 1) bits |= 1 << d;
+    });
+    return bits;
   }
 
   /** Replace this world's state with a snapshot (used by undo and load). */
@@ -1034,15 +1616,26 @@ export class World {
     this.paths.fill(0);
     this.occ.fill(0);
     this.buildingsById.clear();
+    this.list = null;
+    this.nodeDx.fill(0);
+    this.nodeDy.fill(0);
+    this.links.fill(0);
     for (const i of s.paths) this.paths[i] = 1;
+    s.paths.forEach((i, k) => {
+      if (s.nodes) {
+        this.nodeDx[i] = s.nodes.dx[k] / 100;
+        this.nodeDy[i] = s.nodes.dy[k] / 100;
+      }
+      this.links[i] = s.nodes ? s.nodes.links[k] : this.sideBits(i);
+    });
     for (const b of s.buildings) {
       const c = structuredClone(b);
       // A plan from before the 3D floor editor starts empty (its walls stay).
       if (c.kind === 'mainBuilding') c.interior = normaliseInterior(c.interior);
-      this.buildingsById.set(c.id, c);
+      this.putBuilding(c);
     }
     // Wings have no tiles of their own: only their Main Building marks the map.
-    for (const b of this.buildingsById.values()) if (b.parentId === undefined) for (const t of this.tilesOf(b)) this.occ[this.idx(t.x, t.y)] = b.id;
+    this.syncOcc();
     this.routesByHub.clear();
     for (const r of s.routes ?? []) this.routesByHub.set(r.hubId, { ...r, tiles: r.tiles.map((t) => ({ ...t })) });
     this.beach.fill(0);
