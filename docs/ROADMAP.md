@@ -26,6 +26,7 @@ are deliberately left rough.
 | Pass 4 | Islands, ratings, activities and the campaign | **Done** |
 | Pass 5 | Operations: staff, beach, welcome, moving and bulldozing | **First cut done** |
 | Pass 6 | Look: a building kit, bigger islands, ground, sea, textures, Blender models | **Done** |
+| Pass 9 | A gridless, living island: free building, bolt-ons, spots, weather, events, upgrades | **Done** |
 
 ---
 
@@ -423,3 +424,29 @@ review and leave on the ferry or, between ferries, a water taxi.
   placed in their best free room.
 - Auto-hire maintenance: unlocks with more than 10 rooms; each month, if the team is short,
   the most skilled candidate is hired.
+
+## Pass 9 — A gridless, living island ✅
+
+Asked for: better mechanics, fun and looks; gridless and bigger islands; more modular building;
+better logic and research.
+
+- [x] **Gridless.** Buildings stand anywhere, at any angle. They turn to face the nearest path and
+      line up with neighbours (hold Alt to stop that). Paths are drawn freehand as real curves, and
+      bend round buildings in the way.
+- [x] **Bigger islands.** Every island is half as wide again: 72 to 120 tiles across.
+- [x] **New look.** Smooth ground, coasts and hills, sea coloured by depth, new plants, and a
+      camera that turns and tilts.
+- [x] **Bolt-ons.** Eleven add-ons, up to four a building: balconies, private garden, rooftop pool,
+      solar panels, terrace, live music, cocktail corner, water slide, swim-up bar, cabanas, neon sign.
+- [x] **Good spots.** Views, quiet, scenery and 13 building pairs earn a spot up to three stars,
+      shown while you place it. A star is worth 10% on a room's price.
+- [x] **Weather.** Rain sends guests indoors, heat fills pools and bars, storms do damage. The
+      weather button shows this month and the next two.
+- [x] **Island events.** Ten events with choices, some of them gambles.
+- [x] **Upgrades.** Eleven new research topics that improve the whole resort, some needing earlier
+      ones. Research can be bought in the resort (Business, Research).
+- [x] **Saves** moved to IndexedDB. Old saves move over by themselves.
+- [x] Medals checked with the playtest bot: same medals at about the same months as before.
+
+The new rules run only when `sim.living` is on (the game always turns it on), so the older balance
+tests still measure what they did. Weather and events have their own dice.

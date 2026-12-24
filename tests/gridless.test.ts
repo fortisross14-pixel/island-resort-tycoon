@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { corners, inRect, overlaps, rasterRect, toLocal, toMap } from '../src/sim/geometry';
 import { PathGraph } from '../src/sim/pathGraph';
+import { islandLayout } from '../src/sim/islands';
 import { Sim } from '../src/sim/sim';
 import { tidyStroke } from '../src/sim/strokes';
 import { World } from '../src/sim/world';
@@ -187,5 +188,38 @@ describe('free buildings', () => {
     }
     expect(sim.reviews.length).toBeGreaterThan(0);
     expect(served).toBeGreaterThan(0);
+  });
+});
+
+describe('paths bend around what is in the way', () => {
+  it('a stroke straight through the Welcome Center goes round it', () => {
+    for (const id of ['coconutKey', 'twinPalms', 'farSands', 'oldHarbour']) {
+      const w = World.onIsland(islandLayout(id), 50000);
+      const c = w.placeWelcomeCenter()!;
+      const dock = { x: w.dock.x + 0.5, y: w.dock.y + 0.5 };
+      const at = w.rectOf(c);
+      // Out the other side of the building, as far again.
+      const L = Math.hypot(at.x - dock.x, at.y - dock.y);
+      const u = { x: (at.x - dock.x) / L, y: (at.y - dock.y) / L };
+      let far = L + 3;
+      const end = () => ({ x: dock.x + u.x * far, y: dock.y + u.y * far });
+      while (far < L + 9 && !w.isLand(Math.floor(end().x), Math.floor(end().y))) far += 0.5;
+      if (!w.isLand(Math.floor(end().x), Math.floor(end().y))) continue; // the sea is behind it
+      expect(w.planPath([dock, end()]).stopped, id).toBe('Blocked by a building');
+      const r = w.drawPath(w.bendAround([dock, end()]));
+      expect(r.ok && r.plan!.stopped, id).toBeNull();
+      const last = r.plan!.line[r.plan!.line.length - 1];
+      expect(Math.hypot(last.x - end().x, last.y - end().y)).toBeLessThan(1.2);
+    }
+  });
+
+  it('leaves clear strokes alone, and strokes that end inside a building', () => {
+    const w = World.onIsland(islandLayout('twinPalms'), 50000);
+    const c = w.placeWelcomeCenter()!;
+    const dock = { x: w.dock.x + 0.5, y: w.dock.y + 0.5 };
+    const clear = [dock, { x: dock.x, y: dock.y - 6 }];
+    expect(w.bendAround(clear)).toBe(clear);
+    const into = [dock, { x: w.rectOf(c).x, y: w.rectOf(c).y }];
+    expect(w.bendAround(into)).toBe(into);
   });
 });

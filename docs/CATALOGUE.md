@@ -20,6 +20,42 @@ Points: 1 per review star, plus 4 a night per Research Office. A topic is bought
 | 3 | Suites (90, ★4) | Fine Dining (90, ★4) | Nightclub (100, ★3), Movie Theater (70) | Conference Hall (80, ★3) |
 | 4 | Water Villas (140, ★4.5) | — | Marina (120, ★4) | Helipad (120, ★4) |
 
+### Upgrades (Pass 9)
+
+These improve the whole resort instead of unlocking a building.
+
+| Topic | Tier | Cost | Needs | Effect |
+|---|---|---|---|---|
+| Better Beds | 1 | 16 | | every room match +5 |
+| Bulk Suppliers | 1 | 16 | | supplies cost a quarter less |
+| Travel Brochures | 1 | 18 | | 1 more party a month |
+| Rooftop Pools | 2 | 35 | Pool | unlocks the rooftop pool bolt-on |
+| Solar Power | 2 | 30 | | unlocks the solar panels bolt-on |
+| Storm Shutters | 2 | 25 | | storms do no damage |
+| Happy Hour | 2 | 30 | Beach Bar | bars and clubs fill up after 17:00 |
+| Golf Carts | 2 | 45 | Front Desk | guests cross the island 40% faster |
+| Loyalty Card | 3 | 70 | Better Beds, Travel Brochures | 3 more parties a month |
+| Chef School | 3 | 60 | Bulk Suppliers, Themed Restaurants | meals fill more and are better liked |
+| Eco Resort | 4 | 100 | Solar Power, Storm Shutters | all upkeep a quarter less |
+
+## Bolt-ons (Pass 9)
+
+Up to four a building. Ground ones need free land beside it. Taking one off gives half back.
+
+| Bolt-on | Goes on | Cost | Upkeep | Effect |
+|---|---|---|---|---|
+| Balconies | rooms | 700 | 4 | guests like the room more |
+| Private garden | rooms | 500 | 6 | a better spot, keeps noise out |
+| Rooftop pool | rooms | 3,200 | 25 | guests have fun without leaving |
+| Solar panels | most roofs | 1,200 | 0 | upkeep down by a third |
+| Terrace | food | 900 | 8 | 6 more seats |
+| Live music | food | 1,400 | 20 | meals are fun too, but noisy |
+| Cocktail corner | food | 1,600 | 14 | earns 20% more |
+| Water slide | pool | 2,600 | 18 | far more fun |
+| Swim-up bar | pool | 1,800 | 16 | the free pool earns |
+| Cabanas | pool, spa, beach club | 1,100 | 8 | 6 more guests at once |
+| Neon sign | food and night life | 800 | 6 | pulls in more guests |
+
 ## Rooms
 
 | Building | Size | Unlock | Quality | Status | Notes |

@@ -725,8 +725,10 @@ export class Sim {
     if (this.day >= 3 && this.day - l.lastEvent >= 2 && dice.next() < 0.55) {
       let pool = ISLAND_EVENTS.filter((e) => !l.seen.includes(e.id) && (!e.when || e.when(this)));
       if (!pool.length) {
+        // Everything has come round once: start over, but never the same one twice running.
+        const last = l.seen[l.seen.length - 1];
         l.seen = [];
-        pool = ISLAND_EVENTS.filter((e) => !e.when || e.when(this));
+        pool = ISLAND_EVENTS.filter((e) => e.id !== last && (!e.when || e.when(this)));
       }
       const e = dice.pick(pool);
       l.event = e.id;

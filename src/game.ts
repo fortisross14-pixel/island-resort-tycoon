@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { KEYS, store } from './store';
 import { MODULES } from './sim/modules';
 import { spotOf, starText } from './sim/spots';
@@ -802,7 +803,24 @@ export class Game {
 
   /** Room under a screen point, if any. */
   private roomAt(clientX: number, clientY: number) {
-    return this.asRoom(this.buildingUnder(clientX, clientY));
+    const hit = this.asRoom(this.buildingUnder(clientX, clientY));
+    if (hit) return hit;
+    // Near enough counts: people aim at the badge over the roof, and fingers cover the room.
+    let best: Building | undefined;
+    let near = 48;
+    for (const b of this.world.buildings) {
+      const room = this.asRoom(b);
+      if (!room || b.parentId !== undefined) continue;
+      const r = this.world.rectOf(b);
+      const v = new Vector3(r.x, this.view.floorOf(b) + 0.9, r.y).project(this.stage.camera);
+      const box = this.stage.canvas.getBoundingClientRect();
+      const d = Math.hypot(box.left + ((v.x + 1) / 2) * box.width - clientX, box.top + ((1 - v.y) / 2) * box.height - clientY);
+      if (d < near) {
+        near = d;
+        best = room;
+      }
+    }
+    return best;
   }
 
   private onGuestDown(id: number, e: PointerEvent): void {
@@ -1394,7 +1412,7 @@ export class Game {
   /** The path a tap (or the pointer resting) at a point would lay: straight from the nearest one. */
   private extendTo(p: Pt): PathPlan {
     const n = this.world.nearestNode(p.x, p.y, 14);
-    return this.world.planPath(n ? [this.world.nodePos(n), p] : [p]);
+    return this.world.planPath(n ? this.world.bendAround([this.world.nodePos(n), p]) : [p]);
   }
 
   /** The stroke so far, joined to the nearest path if it began a little way off. */
@@ -1402,7 +1420,7 @@ export class Game {
     const line = tidyStroke(this.stroke ?? []);
     if (!line.length) return line;
     const n = this.world.nearestNode(line[0].x, line[0].y, 5);
-    return n ? [this.world.nodePos(n), ...line] : line;
+    return this.world.bendAround(n ? [this.world.nodePos(n), ...line] : line);
   }
 
   private showPlan(plan: PathPlan): void {
@@ -1494,7 +1512,7 @@ export class Game {
     this.stroke = null;
     if (!at) return;
     const n = this.world.nearestNode(at.x, at.y, 14);
-    const r = this.history.run(() => this.world.drawPath(line ?? (n ? [this.world.nodePos(n), at] : [at])));
+    const r = this.history.run(() => this.world.drawPath(line ?? (n ? this.world.bendAround([this.world.nodePos(n), at]) : [at])));
     if (!r.ok) {
       this.sfx.play('error');
       return this.hud.toast(r.reason);

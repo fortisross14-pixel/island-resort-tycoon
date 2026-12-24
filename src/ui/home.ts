@@ -25,38 +25,61 @@ const PLACES: Record<string, { x: number; y: number; w: number }> = {
 };
 const LEVELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' } as const;
 
-const TERRAIN_COLORS: Record<string, string> = {
-  '~': 'rgba(0,0,0,0)',
-  '-': '#7fdcdc',
-  '*': '#69cfc6',
-  o: '#8fe6dc',
-  s: '#f2deaa',
-  g: '#9fd36f',
-  j: '#4f9a45',
-  k: '#a39e8f',
-};
+/** The map's layers from the sea up: which ground each covers, and its colour. */
+const LAYERS: Array<{ over: string; rgb: [number, number, number] }> = [
+  { over: '-*osgjk', rgb: [120, 222, 218] },
+  { over: 'sgjk', rgb: [244, 224, 176] },
+  { over: 'gjk', rgb: [133, 196, 84] },
+  { over: 'j', rgb: [62, 134, 58] },
+  { over: 'k', rgb: [158, 152, 138] },
+];
+
 
 /** A little top-down picture of an island, drawn from its terrain map. */
 function minimap(def: IslandDef): string {
-  // Drawn from the island at its real size (Pass 6: bigger islands are upscaled sketches).
   const map = islandMap(def.id);
   const n = map.size;
-  const px = Math.max(2, Math.round(144 / n));
+  const size = 320;
   const c = document.createElement('canvas');
-  c.width = c.height = n * px;
+  c.width = c.height = size;
   const ctx = c.getContext('2d');
   if (!ctx) return '';
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const t = map.terrain[y][x];
-      ctx.fillStyle = TERRAIN_COLORS[t] ?? '#000';
-      const h = map.heights[y][x] === '.' ? 0 : Number(map.heights[y][x]);
-      ctx.fillRect(x * px, y * px, px, px);
-      if (h > 0 && t !== 'j') {
-        ctx.fillStyle = `rgba(0,0,0,${0.08 * h})`;
-        ctx.fillRect(x * px, y * px, px, px);
-      }
+  const img = ctx.createImageData(size, size);
+  // Each layer is a softened mask cut at its halfway line, so coasts come out as curves.
+  const at = (f: Float32Array, x: number, y: number) => f[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))];
+  for (const { over, rgb } of LAYERS) {
+    let f = new Float32Array(n * n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) f[y * n + x] = over.includes(map.terrain[y][x]) ? 1 : 0;
+    for (let k = 0; k < 2; k++) {
+      const g = new Float32Array(n * n);
+      for (let y = 0; y < n; y++)
+        for (let x = 0; x < n; x++) {
+          let v = 0;
+          for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) v += at(f, x + i, y + j) * (2 - Math.abs(i)) * (2 - Math.abs(j));
+          g[y * n + x] = v / 16;
+        }
+      f = g;
     }
+    for (let py = 0; py < size; py++)
+      for (let px = 0; px < size; px++) {
+        const x = (px / size) * n - 0.5;
+        const y = (py / size) * n - 0.5;
+        const x0 = Math.floor(x);
+        const y0 = Math.floor(y);
+        const u = x - x0;
+        const v = y - y0;
+        const m = (at(f, x0, y0) * (1 - u) + at(f, x0 + 1, y0) * u) * (1 - v) + (at(f, x0, y0 + 1) * (1 - u) + at(f, x0 + 1, y0 + 1) * u) * v;
+        const a = Math.max(0, Math.min(1, (m - 0.42) * 8));
+        if (!a) continue;
+        const o = (py * size + px) * 4;
+        // Land is a touch darker towards its lower right edge, like the light in the game.
+        const lit = 1 + (0.5 - (px + py) / (2 * size)) * 0.12;
+        const was = img.data[o + 3] / 255;
+        for (let k = 0; k < 3; k++) img.data[o + k] = was ? img.data[o + k] * (1 - a) + rgb[k] * lit * a : rgb[k] * lit;
+        img.data[o + 3] = Math.max(was, a) * 255;
+      }
+  }
+  ctx.putImageData(img, 0, 0);
   return c.toDataURL();
 }
 

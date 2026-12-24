@@ -13,6 +13,37 @@ function roofHeight(kind: BuildingKind, floors: number): number {
   return (base[kind] ?? 1.05) + (floors - 1) * STOREY;
 }
 
+/** A water slide's half-pipe, swept along a curve from the deck at `x0` down to the splash pool at `x1`. */
+function flumeGeometry(x0: number, x1: number): THREE.BufferGeometry {
+  const ALONG = 26;
+  const ACROSS = 8;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= ALONG; i++) {
+    const t = i / ALONG;
+    const x = x0 + (x1 - x0) * t;
+    const y = 1.17 * (1 - t) ** 1.45 + 0.16;
+    const z = Math.sin(t * Math.PI * 1.6) * 0.17;
+    for (let k = 0; k <= ACROSS; k++) {
+      const a = Math.PI * (k / ACROSS);
+      pos.push(x, y + 0.15 - Math.sin(a) * 0.15, z - Math.cos(a) * 0.19);
+    }
+  }
+  for (let i = 0; i < ALONG; i++)
+    for (let k = 0; k < ACROSS; k++) {
+      const p = i * (ACROSS + 1) + k;
+      const q = p + ACROSS + 1;
+      idx.push(p, p + 1, q, p + 1, q + 1, q);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  // Merging with the other parts expects a uv, as the built-in shapes have.
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 /**
  * The visible part of a module (Pass 9). Ground modules are built round their own centre (`spot`
  * gives their size) with their open side away from the wall; roof and front ones round the
@@ -112,21 +143,7 @@ export function moduleModel(kind: ModuleKind, on: BuildingKind, w: number, h: nu
       s.deck(0.62, 0.62, 1.16, -len / 2 + 0.3, 0);
       s.railing(-len / 2, -0.3, -len / 2 + 0.6, -0.3, 1.18, '#ffd23d');
       s.railing(-len / 2, 0.3, -len / 2 + 0.6, 0.3, 1.18, '#ffd23d');
-      const flume = cached({ color: '#ff7a59' });
-      let px = -len / 2 + 0.6;
-      let py = 1.14;
-      for (let i = 0; i < 9; i++) {
-        const t = (i + 1) / 9;
-        const nx = -len / 2 + 0.6 + (len - 0.7) * t;
-        const ny = 1.14 * (1 - t) ** 1.5 + 0.16;
-        const l = Math.hypot(nx - px, ny - py);
-        for (const [dz, hh, dw] of [[0, 0.03, 0.3], [-0.16, 0.13, 0.03], [0.16, 0.13, 0.03]] as const) {
-          const seg = s.box(l + 0.02, hh, dw, flume, (px + nx) / 2, (py + ny) / 2, dz + Math.sin(t * Math.PI) * 0.18);
-          seg.rotation.z = Math.atan2(ny - py, nx - px);
-        }
-        px = nx;
-        py = ny;
-      }
+      s.g.add(new THREE.Mesh(flumeGeometry(-len / 2 + 0.55, len / 2 - 0.12), cached({ color: '#ff7a59', side: THREE.DoubleSide })));
       const splash = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.05, 16), water());
       splash.position.set(len / 2 - 0.1, 0.08, 0);
       s.g.add(splash);

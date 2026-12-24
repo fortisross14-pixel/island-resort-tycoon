@@ -22,12 +22,14 @@ npm run build      # type-check and build to dist/
 
 | Action | Touch | Mouse / keyboard |
 |---|---|---|
-| Pan | one finger (no tool selected), or two fingers | drag, or right/middle-drag with a tool |
+| Pan | one finger (no tool selected), or two fingers | drag, or middle-drag with a tool; `WASD` |
 | Zoom | pinch | wheel |
-| Draw paths | pick **Footpath**, drag from an existing path | `1`, then drag |
+| Draw paths | pick **Footpath** and draw any curve, or tap to extend the nearest path; paths bend round buildings | `1`, then drag or click |
 | Build | **Build** in the dock, pick a category, then drag a card onto the map or tap it and tap the map | `2`–`9`, then click |
-| Rotate | **Rotate** | `R` |
-| Demolish (50% refund) | **Demolish**, then tap | `X`, then click |
+| Turn a building | **Rotate** | `R` (`Shift+R` back, `Shift`+wheel finely); hold `Alt` to stop it snapping to paths |
+| Turn and tilt the view | twist two fingers, or the two arrows | right-drag, or `Q`/`E` |
+| Demolish (50% refund) | **Demolish**, then tap or drag | `X`, then click or drag |
+| Answer an island event | tap a choice | click, or `1`–`4` |
 | Undo (full refund) | **Undo** | `Ctrl/Cmd+Z` |
 | Leave the tool | **Done** | `Esc` |
 | Pause / speed | the round button in the dock; the 1×/2×/4× chip next to the clock | `Space` pauses |
@@ -43,7 +45,14 @@ Tap a guest or a building with no tool selected to open its panel. A venue's pan
 src/
   sim/        pure game rules, with no DOM or Three.js; unit tested
     buildings.ts   catalogue, costs, footprints
-    world.ts       grid, paths, buildings, placement rules, snapshots
+    world.ts       land, free-form paths, buildings at any angle, bolt-ons, placement rules, snapshots
+    geometry.ts    turned rectangles: overlap, distance, corners
+    strokes.ts     tidies what you draw into a path
+    placing.ts     where a building snaps to beside a path
+    modules.ts     bolt-ons (balconies, water slide, terrace…)
+    spots.ts       spot stars and building combos
+    weather.ts     each month's weather, worked out from the resort's seed
+    islandEvents.ts  events with choices
     history.ts     undo
     pathGraph.ts   cached walking distances over the footpaths
     sim.ts         clock, ferry, check-in queue and guest agents (fixed tick)
@@ -52,7 +61,10 @@ src/
     reviews.ts     review lines, stars and the rating
     rng.ts         seeded RNG
   render/     Three.js
-    stage.ts       renderer, ortho camera, picking, pan/zoom, render-on-demand
+    stage.ts       renderer, orbiting perspective camera, picking, light, render-on-demand
+    landform.ts    the smooth island surface; textures.ts and flora.ts dress it
+    moduleModels.ts  bolt-on models
+    weatherView.ts rain, cloud light and wet ground
     models.ts      low-poly building, palm and path models
     worldView.ts   keeps the scene in sync with the World; ghosts and highlights
     guestView.ts   instanced guests and the ferry
@@ -60,6 +72,8 @@ src/
   ui/hud.ts   DOM overlay (Lagoon Glass): top chips, dock, build/guest/research sheet, toasts
   ui/sfx.ts   synthesized sound effects (WebAudio)
   ui/coach.ts guided first day
+  ui/eventCard.ts  island events
+  store.ts    saves: IndexedDB, with localStorage as the fallback
   ui/home.ts  the Archipelago home screen: missions, XP and research
   sim/profile.ts    experience, shared research, medals and mission unlocks
   sim/save.ts save parsing and the version migration chain

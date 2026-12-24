@@ -117,10 +117,15 @@ export class WorldView {
     const y1 = Math.max(...owned.map((p) => p.y + p.h));
     // Islands: show some of the land around yours too, so you can see where to grow.
     const margin = this.world.layout.terrain ? 4 : 0;
-    this.stage.setFit(Math.max(x1 - x0, y1 - y0) + margin);
+    // On a phone, start close enough to tap things: the plot by the dock, not the whole island.
+    const phone = window.innerWidth < 600;
+    this.stage.setFit(phone ? Math.min(13, Math.max(x1 - x0, y1 - y0)) : Math.max(x1 - x0, y1 - y0) + margin);
     // Aim a little towards the camera so the island sits above the build tray.
     const lift = this.stage.towardCamera((window.innerWidth < window.innerHeight ? 2.6 : 1) * Math.SQRT2);
-    this.stage.lookAt((x0 + x1) / 2 + lift.x, (y0 + y1) / 2 + lift.z);
+    const dock = this.world.dock;
+    const cx = phone ? (dock.x * 2 + (x0 + x1) / 2) / 3 : (x0 + x1) / 2;
+    const cy = phone ? (dock.y * 2 + (y0 + y1) / 2) / 3 : (y0 + y1) / 2;
+    this.stage.lookAt(cx + lift.x, cy + lift.z);
   }
 
   /** While building, your own land stands out from the rest. */

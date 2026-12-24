@@ -1,3 +1,4 @@
+import { resample } from './strokes';
 import { MAX_ROUTE, TRAIL_TILE_COST, activityOf, canStepOn, routeScale, routeStarts, type Landmark, type Route } from './activities';
 import { MAIN_ISLAND_SIZE, MAIN_MAX_H, MAIN_MAX_W, MAIN_MIN, SHELL_TILE, editCost, emptyInterior, mainValue, normaliseInterior, summarise, validInterior, type Interior } from './mainBuilding';
 import { inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
@@ -1120,6 +1121,100 @@ export class World {
       }
     }
     return plan;
+  }
+
+  /** Room for a path at a point: 0 = none, 1 = plenty, in between = a tight squeeze beside a building. */
+  private pathRoom(p: Pt): number {
+    const x = Math.floor(p.x);
+    const y = Math.floor(p.y);
+    if (!this.inBounds(x, y) || !this.isGround(x, y) || !this.isLand(x, y) || this.terrain[this.idx(x, y)] === ROCK) return 0;
+    let near = Infinity;
+    for (const b of this.buildings) {
+      if (b.parentId !== undefined || Math.abs(b.x - x) > 14 || Math.abs(b.y - y) > 14) continue;
+      for (const r of this.rectsOf(b)) near = Math.min(near, segmentDistance(r, p.x, p.y, p.x, p.y));
+    }
+    return near < PATH_HALF - 0.02 ? 0 : near < 0.6 ? 0.25 : 1;
+  }
+
+  /**
+   * Bend a stroke around whatever is in its way (buildings, rock, water, land you don't own),
+   * as long as it comes out on the other side. Strokes that end inside something stay as drawn.
+   */
+  bendAround(stroke: Pt[]): Pt[] {
+    if (stroke.length < 2) return stroke;
+    const line = resample(stroke, 0.25);
+    const out: Pt[] = [line[0]];
+    let bent = false;
+    for (let i = 1; i < line.length; i++) {
+      if (this.pathRoom(line[i]) > 0) {
+        out.push(line[i]);
+        continue;
+      }
+      let e = i;
+      while (e < line.length && this.pathRoom(line[e]) === 0) e++;
+      const round = e < line.length ? this.wayRound(out[out.length - 1], line[e]) : null;
+      if (!round) return bent ? [...out, ...line.slice(i)] : stroke;
+      out.push(...round);
+      bent = true;
+      i = e;
+    }
+    if (!bent) return stroke;
+    let smooth = resample(out, 0.3);
+    for (let k = 0; k < 2; k++)
+      smooth = smooth.map((p, i) => {
+        if (i === 0 || i === smooth.length - 1) return p;
+        const q = { x: (smooth[i - 1].x + 2 * p.x + smooth[i + 1].x) / 4, y: (smooth[i - 1].y + 2 * p.y + smooth[i + 1].y) / 4 };
+        return this.pathRoom(q) > 0 ? q : p;
+      });
+    return smooth;
+  }
+
+  /** The shortest way from a to b with room for a path, on a half-tile lattice; null if there is none nearby. */
+  private wayRound(a: Pt, b: Pt): Pt[] | null {
+    const STEP = 0.5;
+    const REACH = 24;
+    const W = REACH * 2 + 1;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (Math.hypot(a.x - b.x, a.y - b.y) > REACH * STEP) return null;
+    const at = (i: number): Pt => ({ x: mid.x + ((i % W) - REACH) * STEP, y: mid.y + (Math.floor(i / W) - REACH) * STEP });
+    const cell = (p: Pt) => (Math.round((p.y - mid.y) / STEP) + REACH) * W + Math.round((p.x - mid.x) / STEP) + REACH;
+    const start = cell(a);
+    const goal = cell(b);
+    const cost = new Float64Array(W * W).fill(Infinity);
+    const from = new Int32Array(W * W).fill(-1);
+    const done = new Uint8Array(W * W);
+    const open = [start];
+    cost[start] = 0;
+    const guess = (i: number) => Math.hypot(at(i).x - b.x, at(i).y - b.y);
+    while (open.length) {
+      let k = 0;
+      for (let j = 1; j < open.length; j++) if (cost[open[j]] + guess(open[j]) < cost[open[k]] + guess(open[k])) k = j;
+      const cur = open.splice(k, 1)[0];
+      if (done[cur]) continue;
+      done[cur] = 1;
+      if (cur === goal) break;
+      const cx = cur % W;
+      const cy = Math.floor(cur / W);
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= W) continue;
+          const n = ny * W + nx;
+          if (done[n]) continue;
+          const room = n === goal ? 1 : this.pathRoom(at(n));
+          if (!room) continue;
+          const c = cost[cur] + (Math.hypot(dx, dy) * STEP) / room;
+          if (c >= cost[n]) continue;
+          cost[n] = c;
+          from[n] = cur;
+          open.push(n);
+        }
+    }
+    if (from[goal] < 0) return null;
+    const way: Pt[] = [b];
+    for (let i = from[goal]; i >= 0 && i !== start; i = from[i]) way.push(at(i));
+    return way.reverse();
   }
 
   /** Lay the path a stroke describes (see planPath). */

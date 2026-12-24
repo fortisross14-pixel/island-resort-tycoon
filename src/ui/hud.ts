@@ -744,7 +744,7 @@ export class Hud {
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>nt · ${UI.coin}${g.budget}/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
     const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);
@@ -762,7 +762,10 @@ export class Hud {
     const c = this.chipEl;
     c.textContent = text;
     c.dataset.tone = tone;
-    c.style.transform = `translate(${Math.round(x)}px, ${Math.round(y - 70)}px) translateX(-50%)`;
+    // Kept on screen: near an edge the label slides along instead of running off.
+    const half = c.offsetWidth / 2 + 8;
+    const cx = Math.max(half, Math.min(window.innerWidth - half, x));
+    c.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(8, y - 70))}px) translateX(-50%)`;
     c.classList.add('show');
   }
 
