@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { KEYS, store } from './store';
+import { BUILD, update, updateText } from './update';
 import { MODULES } from './sim/modules';
 import { spotOf, starText } from './sim/spots';
 import { SKY_NAMES, SKY_TIPS, type Sky } from './sim/weather';
@@ -229,6 +230,20 @@ export class Game {
         this.goals.toggle(open);
       },
       onToggleSound: () => this.applySettings({ ...this.settings, sound: !this.settings.sound }),
+      onUpdate: async () =>
+        updateText(
+          await update(BUILD, {
+            fetch: (url, init) => fetch(url, init),
+            page: location.href,
+            now: () => Date.now(),
+            save: () => {
+              // Nothing to save before the first island is started.
+              if (store.get(KEYS.save) !== null) this.save();
+              return store.safe();
+            },
+            reload: () => location.reload(),
+          }),
+        ),
       onToggleMotion: () => this.applySettings({ ...this.settings, reduceMotion: !this.settings.reduceMotion }),
       onRotate: () => this.rotate(),
       onTurnView: (dir) => this.stage.turn(dir, !this.settings.reduceMotion),

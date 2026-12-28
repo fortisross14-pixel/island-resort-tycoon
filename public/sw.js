@@ -25,6 +25,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   const fonts = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (url.origin !== self.location.origin && !fonts) return;
+  // Looking for a newer version (src/update.ts): always the real site, never a stored copy.
+  if (url.pathname.endsWith('/version.json')) return;
+  if (req.mode !== 'navigate' && (req.cache === 'no-store' || req.cache === 'reload')) return;
 
   if (req.mode === 'navigate') {
     e.respondWith(

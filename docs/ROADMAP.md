@@ -479,3 +479,10 @@ Feedback: it wasn't clear why some rooms are better, or better for some guests.
 - [x] **Every room explains itself.** Who it's best for, why for each kind of guest, and the three
       changes that would help most (`fit.ts`), in the room panel and the Main Building editor.
 - [x] **What guests want.** One table in the Guests tab: class, budget and wishes per kind.
+
+## Pass 12 — Which version is this? ✅
+
+- [x] **Version in the options.** The ⋯ menu shows the version number and date. The number is the
+      deploy workflow's run number, so it goes up with every publish.
+- [x] **Look for a newer version.** Reads `version.json` (never cached), saves, and refreshes; it
+      doesn't refresh if the save fails or the new page isn't there yet.

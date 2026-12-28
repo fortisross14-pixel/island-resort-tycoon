@@ -39,6 +39,8 @@ export class Store {
   /** Rows the database hasn't confirmed yet. */
   private dirty = new Map<string, Row>();
   private writing = false;
+  /** Rows whose last write failed everywhere. */
+  private failed = new Set<string>();
   private last = 0;
   private db: Db | null = null;
   /** Set by the game: nothing could be stored, anywhere. */
@@ -86,8 +88,17 @@ export class Store {
   }
 
   /** The page is closing: what the database hasn't confirmed also goes to localStorage. */
-  closing(): void {
-    for (const row of this.dirty.values()) this.writeTail(row);
+  closing(): boolean {
+    let ok = true;
+    for (const row of this.dirty.values()) ok = this.writeTail(row) && ok;
+    return ok;
+  }
+
+  /** True once everything set so far is safely stored; a stuck database gets `wait` ms, then the last copy. */
+  async safe(wait = 5000): Promise<boolean> {
+    const end = Date.now() + wait;
+    while (this.writing && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    return (!this.writing || this.closing()) && this.failed.size === 0;
   }
 
   /** Resolves when nothing is waiting to be written (for tests). */
@@ -110,7 +121,11 @@ export class Store {
           /* fall through to localStorage */
         }
       }
-      if (!ok && !this.writeTail(row)) this.onFail?.();
+      if (ok || this.writeTail(row)) this.failed.delete(row.k);
+      else {
+        this.failed.add(row.k);
+        this.onFail?.();
+      }
       // A newer value may have come in while this one was being written.
       if (this.dirty.get(row.k) === row) this.dirty.delete(row.k);
     }

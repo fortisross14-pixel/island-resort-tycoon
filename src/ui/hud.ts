@@ -7,6 +7,7 @@ import { nodeFor } from '../sim/research';
 import { WISHES, verdictOf, type Match, type Wish } from '../sim/match';
 import { PLURAL, meantFor } from '../sim/fit';
 import { ROOM_BASE_RATE } from '../sim/needs';
+import { BUILD, buildName } from '../update';
 import { VERDICTS, className, classStars, guideHtml, notesHtml } from './fitView';
 import type { Branch, NodeStatus, ResearchNode } from '../sim/research';
 import { LIKES } from '../sim/ratings';
@@ -85,6 +86,8 @@ export interface HudHandlers {
   onGoals(): void;
   onToggleSound(): void;
   onToggleMotion(): void;
+  /** Look for a newer version and refresh to it; resolves with what to tell the player. */
+  onUpdate(): Promise<string>;
 }
 
 /** Which sheet is open above the dock; 'none' leaves the island clear. */
@@ -367,6 +370,7 @@ export class Hud {
         <button data-new>Islands &amp; research…</button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
+        <div class="version"><b>${buildName(BUILD)}</b><button data-update>Look for a newer version</button><p data-updatemsg role="status" aria-live="polite"></p></div>
         <p class="keys">WASD move · right-drag turn and tilt · 1–9 build · R turn a building (Shift+wheel: finely) · Alt no snapping · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
       </div>
       <div class="toast" data-toast role="status" aria-live="polite"></div>
@@ -514,6 +518,15 @@ export class Hud {
     });
     q('[data-sound]').addEventListener('click', () => h.onToggleSound());
     q('[data-motion]').addEventListener('click', () => h.onToggleMotion());
+    q('[data-update]').addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLElement;
+      const msg = q('[data-updatemsg]');
+      if (b.getAttribute('aria-disabled') === 'true') return;
+      b.setAttribute('aria-disabled', 'true');
+      msg.textContent = 'Looking…';
+      msg.textContent = await h.onUpdate();
+      b.removeAttribute('aria-disabled');
+    });
     this.rotateBtn.addEventListener('click', () => h.onRotate());
     for (const b of this.root.querySelectorAll<HTMLButtonElement>('[data-turn]')) b.addEventListener('click', () => h.onTurnView(Number(b.dataset.turn) as 1 | -1));
     this.demolishBtn.addEventListener('click', () => h.onDemolish());
