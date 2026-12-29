@@ -94,6 +94,8 @@ export const SECONDS_PER_GAME_HOUR = 12.5;
 export const MINUTES_PER_SECOND = 60 / SECONDS_PER_GAME_HOUR;
 export const DAY_START = 7 * 60;
 export const DAY_END = 23 * 60;
+/** Schedule minutes for one of a month's 30 nights. */
+const NIGHT_MINUTES = (DAY_END - DAY_START) / 30;
 export const FERRY_ARRIVES = 8 * 60;
 /** Earliest time the ferry leaves; it also waits until everyone waiting has boarded. */
 export const FERRY_LEAVES = 9 * 60 + 30;
@@ -313,6 +315,10 @@ export interface Guest {
   /** What they think of each rating category so far (Pass 4). */
   scores?: CategoryScores;
   /** A session they signed up for today (Pass 4 step 3). */
+  /** Trips they've been on: from the first, that's what they judge the activities by. */
+  trips?: number;
+  /** They've been on a trip, missed one, tried an activity venue or were bored: they have a say on the activities. */
+  judged?: boolean;
   booking?: { hubId: number; slot: Slot; phase: 'signed' | 'going' | 'waiting' | 'out' } | null;
   /** Building id of their room, or null when unhoused. */
   roomId: number | null;
@@ -1333,6 +1339,8 @@ export class Sim {
       this.monthRooms.set(room.id, line);
       this.emit({ type: 'roomPaid', guestId: g.id, buildingId: room.id, amount: paid });
       g.nightsLeft--;
+      // Nobody goes home in the middle of a trip: they stay (and pay) another night.
+      if (g.nightsLeft <= 0 && g.booking) g.nightsLeft = 1;
       if (g.nightsLeft <= 0) this.checkOut(g, room);
     }
   }
@@ -1826,7 +1834,7 @@ export class Sim {
   private stepActivities(): void {
     for (const slot of SLOTS) {
       const start = SLOT_START[slot];
-      if (this.slotsDone[slot] < 1 && this.minutes >= start - SIGNUP_LEAD) {
+      if (this.slotsDone[slot] < 1 && this.minutes >= start - SIGNUP_LEAD[slot]) {
         this.slotsDone[slot] = 1;
         this.signUps(slot);
       }
@@ -1835,6 +1843,16 @@ export class Sim {
         this.depart(slot);
       }
     }
+  }
+
+  /** How long the walk to a building takes, in schedule minutes, with a little to spare. */
+  private walkMinutes(g: Guest, b: Building): number {
+    return (this.paths.distance(`b${b.id}`, this.access(b), g.tile ?? this.world.dock) / WALK_SPEED) * 1.2 * MINUTES_PER_SECOND;
+  }
+
+  /** Trips with a guide are on offer today. */
+  private get programme(): boolean {
+    return this.dayPlan.some((p) => this.guideFor(p.hubId, p.slot));
   }
 
   private signUps(slot: Slot): void {
@@ -1851,6 +1869,9 @@ export class Sim {
       for (const g of this.guests) {
         if (g.roomId === null || g.leaving || g.booking || g.state === 'gone' || g.state === 'arriving' || g.state === 'queued') continue;
         if (people + g.size > def.capacity) continue;
+        // Nobody signs up for something they can't walk to in time, or that leaves after they've gone home.
+        const wait = SLOT_START[slot] - this.minutes;
+        if (this.walkMinutes(g, b) > wait || g.nightsLeft * NIGHT_MINUTES < wait) continue;
         const cost = price * g.size;
         if (cost > g.wallet) continue;
         const bored = 0.35 + 0.65 * ((100 - g.needs.fun) / 100);
@@ -1874,6 +1895,7 @@ export class Sim {
       const missed = booked.filter((g) => g.booking!.phase !== 'waiting');
       for (const g of missed) {
         g.booking = null;
+        g.judged = true;
         addScore(this.scores(g), 'activities', 35);
         this.remember(g, b.id, -4, `we missed the ${def.name.toLowerCase()}`);
       }
@@ -1917,7 +1939,12 @@ export class Sim {
     if (!def || !trip) return;
     const interest = interestOf(g.type, def.kind);
     const score = trip.quality + (interest - 0.5) * 40;
-    addScore(this.scores(g), 'activities', score, 3);
+    // A trip is what they came for: it settles what they think, whatever strolls they took before.
+    const sc = this.scores(g);
+    if (!g.trips) sc.sum.activities = sc.n.activities = 0;
+    g.trips = (g.trips ?? 0) + 1;
+    g.judged = true;
+    addScore(sc, 'activities', score, 3);
     g.needs.fun = Math.min(100, g.needs.fun + 40 + trip.quality * 0.3);
     if (def.kind === 'yoga') g.needs.comfort = Math.min(100, g.needs.comfort + 20);
     g.satisfaction = Math.max(0, Math.min(100, g.satisfaction + (score - 50) / 8));
@@ -1959,6 +1986,8 @@ export class Sim {
       forceStars !== undefined
         ? { lodging: forceStars, amenities: forceStars }
         : (Object.fromEntries(RATING_CATEGORIES.map((c) => [c, starsFor(scoreOf(sc, c))])) as Record<RatingCategory, number>);
+    // With trips on offer, only those who joined in (or got bored) rate them; the rest just strolled.
+    if (!g.judged && this.programme) delete cats.activities;
     const stars = forceStars ?? starsFor(overallScore(g.type, sc));
     const { text, buildingId } = reviewText(stars, g.memories);
     const who = this.regularOf(g);
@@ -2225,6 +2254,7 @@ export class Sim {
       this.remember(g, null, -8, 'we were always hungry');
     }
     if (g.needs.fun < 10 && !g.memories.some((m) => m.text === 'there was nothing to do')) {
+      g.judged = true;
       addScore(this.scores(g), 'activities', 15);
       this.remember(g, null, -6, 'there was nothing to do');
     }
@@ -2314,7 +2344,7 @@ export class Sim {
     if (goal.kind === 'tile') {
       g.needs.fun = Math.min(100, g.needs.fun + STROLL_FUN);
       // Exploring counts as a (modest) activity, better where the island is pretty.
-      addScore(this.scores(g), 'activities', 38 + this.appeal.at(goal.tile.x, goal.tile.y) * 0.3);
+      if (!g.trips) addScore(this.scores(g), 'activities', 38 + this.appeal.at(goal.tile.x, goal.tile.y) * 0.3);
       this.lookAround(g);
       g.thought = this.rng.pick(['What a lovely island.', 'Look at that water!', 'Nice little stroll.']);
       return this.decide(g);
@@ -2433,6 +2463,7 @@ export class Sim {
     }
     g.satisfaction = Math.max(0, Math.min(100, g.satisfaction + mood));
     const cat = ratingOf(b.kind) === 'activities' ? 'activities' : 'amenities';
+    if (cat === 'activities') g.judged = true;
     // Pools need a lifeguard: without one, parents (and everyone else) relax less.
     let unsafe = 0;
     if (b.kind === 'pool' && !this.guardAt(b.id)) {
@@ -2913,7 +2944,7 @@ export class Sim {
       return this.plan(g, { kind: 'dock' });
     }
     const bk = g.booking;
-    if (bk && bk.phase === 'signed' && this.minutes >= SLOT_START[bk.slot] - GATHER_LEAD && this.building(bk.hubId)) {
+    if (bk && bk.phase === 'signed' && this.building(bk.hubId) && this.minutes >= SLOT_START[bk.slot] - Math.max(GATHER_LEAD, this.walkMinutes(g, this.building(bk.hubId)!) + 60)) {
       bk.phase = 'going';
       g.thought = 'Time to meet the group!';
       return this.plan(g, { kind: 'building', id: bk.hubId, purpose: 'activity' });

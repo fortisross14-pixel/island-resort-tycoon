@@ -90,11 +90,11 @@ export function buildStarter(w: World): void {
  */
 export class Bot {
   constructor(
-    private sim: Sim,
-    private reserve = 1500,
+    protected sim: Sim,
+    protected reserve = 1500,
   ) {}
 
-  private get w(): World {
+  protected get w(): World {
     return this.sim.world;
   }
 
@@ -231,11 +231,11 @@ export class Bot {
     if (this.w.money > this.w.plotPrice + this.reserve * 3 && this.spaceLeft() < 12) this.buyLand();
   }
 
-  private affordable(kind: BuildingKind): boolean {
+  protected affordable(kind: BuildingKind): boolean {
     return this.sim.isUnlocked(kind) && this.w.money - BUILDINGS[kind].cost >= this.reserve;
   }
 
-  private addRooms(): boolean {
+  protected addRooms(): boolean {
     // Best room the bot can afford for the guests coming (higher tiers when rated well).
     const order: BuildingKind[] =
       this.sim.rating >= 3.2 ? ['gardenBungalows', 'standardRooms', 'basicRooms'] : ['standardRooms', 'basicRooms'];
@@ -249,7 +249,7 @@ export class Bot {
     return false;
   }
 
-  private addVenue(): void {
+  protected addVenue(): void {
     const have = new Set(this.w.buildings.map((b) => b.kind));
     const wishlist: BuildingKind[] = [
       'snackBar',
@@ -273,7 +273,7 @@ export class Bot {
     if (this.affordable(basic)) this.place(basic);
   }
 
-  private buyLand(): void {
+  protected buyLand(): void {
     for (const p of this.w.plots) if (this.w.buyPlot(p.id).ok) return;
   }
 
@@ -287,7 +287,7 @@ export class Bot {
   }
 
   /** Hire the middle candidate (skill 2) of a fresh set. */
-  private hireBest(role: Role): Worker | null {
+  protected hireBest(role: Role): Worker | null {
     const offer = this.sim.offerStaff(role);
     const i = Math.max(0, offer.findIndex((c) => c.skill === 2));
     const r = this.sim.hire(role, i);
@@ -319,7 +319,7 @@ export class Bot {
     return false;
   }
 
-  private tryPlace(kind: BuildingKind): boolean {
+  protected tryPlace(kind: BuildingKind): boolean {
     for (const rot of [0, 1] as Rotation[]) {
       const { w, h } = footprint(kind, rot);
       for (let y = 0; y <= this.w.size - h; y++)
@@ -330,7 +330,7 @@ export class Bot {
   }
 
   /** Beside a path, for whatever guests walk to. */
-  private reached(kind: BuildingKind, x: number, y: number, rot: Rotation): boolean {
+  protected reached(kind: BuildingKind, x: number, y: number, rot: Rotation): boolean {
     const def = BUILDINGS[kind];
     if (def.passive) return this.w.beachReached();
     return def.family === 'decor' || this.w.accessTiles(this.w.footprintTiles(kind, x, y, rot)).length > 0;

@@ -13,11 +13,11 @@ export type RouteKind = 'trail' | 'water';
 export type Slot = 'morning' | 'afternoon' | 'evening';
 export const SLOTS: Slot[] = ['morning', 'afternoon', 'evening'];
 export const SLOT_NAMES: Record<Slot, string> = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' };
-/** Start time of each slot, in schedule minutes. Sign-ups open 90 minutes before. */
+/** Start time of each slot, in schedule minutes. */
 export const SLOT_START: Record<Slot, number> = { morning: 10 * 60, afternoon: 14 * 60, evening: 18 * 60 };
-/** Late enough that the morning ferry's guests (docking at 08:00) can join the morning session. */
-export const SIGNUP_LEAD = 90;
-/** Guests head to the meeting point this long before the start. */
+/** Sign-ups open this long before. In the morning, late enough that the morning ferry's guests (docking at 08:00) can join the morning session. */
+export const SIGNUP_LEAD: Record<Slot, number> = { morning: 90, afternoon: 180, evening: 180 };
+/** Guests head to the meeting point at least this long before the start; sooner when it's a long walk. */
 export const GATHER_LEAD = 75;
 
 export interface ActivityDef {

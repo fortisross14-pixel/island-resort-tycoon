@@ -65,7 +65,7 @@ export function rating(reviews: Review[]): number {
 /** One resort rating (Pass 4), from the same window of reviews; old reviews count their overall. */
 export function categoryRating(reviews: Review[], cat: RatingCategory): number {
   // Reviews from before Pass 4 count their overall; newer ones only count what they judged.
-  const recent = reviews.slice(-RATING_WINDOW).filter((r) => !r.cats || r.cats[cat] !== undefined);
+  const recent = reviews.filter((r) => !r.cats || r.cats[cat] !== undefined).slice(-RATING_WINDOW);
   const sum = recent.reduce((s, r) => s + (r.cats?.[cat] ?? r.stars), 0) + PRIOR_STARS * PRIOR_REVIEWS;
   return sum / (recent.length + PRIOR_REVIEWS);
 }
