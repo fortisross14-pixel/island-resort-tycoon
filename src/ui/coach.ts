@@ -73,7 +73,7 @@ const view = (id: string) => `[data-bview="${id}"]`;
 
 const PATH: Step = {
   text: 'Draw a footpath from the dock',
-  why: 'Guests only go where a path leads. Drag to draw it.',
+  why: 'Guests only go where a path leads. Drag on the map to draw it.',
   target: [dock('build'), cat('paths'), card('Footpath')],
   done: (s, from) => s.paths - from.paths >= 3 || (from.rooms > 0 && s.rooms > 0),
 };
@@ -306,6 +306,15 @@ export class Coach {
       if (el?.offsetParent) at = el;
     }
     if (at?.matches('.on, .active')) at = null;
+    // Placed with a finger: the Build button is what's left to tap.
+    const yes = this.root.querySelector<HTMLButtonElement>('[data-confirm]');
+    const way = (this.lesson && this.steps[this.step]?.target) || [];
+    if (this.root.classList.contains('placing') && way.includes(dock('build'))) {
+      const holding = way.some((sel) => sel.startsWith('.card') && this.root.querySelector(sel)?.classList.contains('active'));
+      if (yes?.offsetParent && !yes.disabled) at = yes;
+      // Still holding the last thing: Build brings the cards back.
+      else if (!holding) at = this.root.querySelector(dock('build'));
+    }
     if (at === this.pulsing && (!at || at.classList.contains('coach-target'))) return;
     this.pulsing?.classList.remove('coach-target');
     this.pulsing = at;

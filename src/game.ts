@@ -80,6 +80,10 @@ const AUTOSAVE_SECONDS = 5;
 
 /** Pointer travel (px) below which a press counts as a tap. */
 const TAP_SLOP = 8;
+/** Fingers wobble more than a mouse. */
+const TOUCH_SLOP = 14;
+/** Something picked to bulldoze: a building, a bit of path, or a tile of jungle or rock. */
+type Mark = Tile & { building?: number; path?: boolean };
 
 /** Keys that pan the view, as a screen direction. */
 const PAN_KEYS: Record<string, [number, number]> = {
@@ -102,6 +106,13 @@ interface Ptr {
   sy: number;
 }
 
+/** The same, for fingers. */
+const TOUCH_HINTS: Partial<Record<Tool['type'], string>> = {
+  path: 'Draw a path, or tap where it should lead',
+  build: 'Tap the map to choose a spot, or drag the building',
+  move: 'Tap the new spot, or drag the building',
+  demolish: 'Tap a building (50% back) · drag over paths and jungle',
+};
 const GUEST_HINT = 'Drag a guest onto a room';
 
 const HINTS: Record<Tool['type'], string> = {
@@ -188,10 +199,25 @@ export class Game {
   /** Bulldozing by dragging: what was last cleared. */
   private sweep: { last: string; done: number } | null = null;
   private ghostAt: Pt | null = null;
+  /** The last press came from a finger or pen: things wait for the Build button, and one finger moves the map. */
+  private touch = false;
+  /** Holding the building you're placing: where the finger is from its middle. */
+  private grab: Pt | null = null;
+  /** Finger on the walls you drew before, or starting new ones. */
+  private wallGrab: Pt | null = null;
+  private oldWalls: { from: Pt; rect: Rect } | null = null;
+  /** Waiting for a yes: a path, a plot of land, things to bulldoze. */
+  private pathPlan: { line: Pt[]; plan: PathPlan } | null = null;
+  private plotPick: Tile | null = null;
+  private marks = new Map<string, Mark>();
+  /** The map keeps gliding a little after a swipe. */
+  private fling: { x: number; y: number } | null = null;
+  private swipe = { x: 0, y: 0, at: 0 };
+  private twist = 0;
   private ghost: Placement | null = null;
   /** Snap to paths and neighbours (Alt turns it off for a moment). */
   private snap = true;
-  private trayDrag: { item: TrayItem; sx: number; sy: number; moved: boolean; again: boolean } | null = null;
+  private trayDrag: { item: TrayItem; sx: number; sy: number; moved: boolean; again: boolean; /** Finger still down on the card since then. */ wait?: number } | null = null;
   private saveTimer = 0;
   private idle = 0;
   private lastInput = 0;
@@ -297,7 +323,11 @@ export class Game {
       onPlanOpen: (hubId) => this.focusBuilding(hubId),
       onNewIsland: () => this.newIsland(),
       onSpeed: (sp) => this.setSpeed(sp),
+      onConfirm: () => this.confirm(),
+      onZoom: (by) => this.stage.zoomAt(by, window.innerWidth / 2, window.innerHeight / 2, !this.settings.reduceMotion),
       onTab: (tab) => {
+        // The cards are away while you place something with a finger: Build brings them back.
+        if (this.touch && tab === 'none' && this.tab === 'build' && this.tool.type !== 'none') return this.putDown();
         this.putDown();
         this.setTab(tab);
       },
@@ -536,6 +566,14 @@ export class Game {
     // The Main Building's editor fills the screen: time waits, and nothing is drawn behind it.
     if (this.interior.open || this.designer.open) return false;
     if (this.panKeys.size) this.panByKeys(dt);
+    if (this.fling) {
+      const f = this.fling;
+      const r = this.stage.canvas.getBoundingClientRect();
+      const [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2];
+      this.stage.panScreen(cx, cy, cx + f.x * dt, cy + f.y * dt);
+      const slow = Math.exp(-5 * dt);
+      this.fling = Math.hypot(f.x, f.y) * slow < 25 ? null : { x: f.x * slow, y: f.y * slow };
+    }
     if (this.speed > 0) {
       this.tickAcc += dt * this.speed;
       let steps = 0;
@@ -574,7 +612,7 @@ export class Game {
     this.hud.setQueue(queue);
     if (this.tab === 'guests') this.hud.setStaying(this.stayingRows());
     this.followQueue(queue.length);
-    return this.speed > 0 || popping || this.idling(dt);
+    return this.speed > 0 || popping || !!this.fling || this.idling(dt);
   }
 
   /** While paused the sea and palms keep moving at a gentle 20 frames a second, until you've been away a minute. */
@@ -881,7 +919,7 @@ export class Game {
       this.hud.setHint(this.sim.queue.length ? GUEST_HINT : '');
     } else {
       this.selectGuest(null);
-      this.hud.setHint(HINTS[this.tool.type]);
+      this.hud.setHint(this.toolHint());
     }
     if (tab !== 'none') this.goals.toggle(false);
     if (tab !== 'build' && tab !== 'none' && this.tool.type !== 'none') this.setTool({ type: 'none' });
@@ -1101,7 +1139,9 @@ export class Game {
     this.ghostAt = null;
     this.ghost = null;
     this.stroke = null;
-    this.mainDraw = null;
+    this.mainDraw = this.oldWalls = null;
+    this.grab = this.wallGrab = this.pathPlan = this.plotPick = null;
+    this.marks.clear();
     this.view.hideGhost();
     this.view.setGridVisible(t.type !== 'none');
     this.view.setLandMode(t.type === 'land');
@@ -1119,8 +1159,153 @@ export class Game {
               ? 'bulldoze'
               : null;
     this.hud.setActive(t.type === 'route' ? 'route' : t.type === 'move' ? 'route' : active, t.type === 'build' || t.type === 'move');
-    this.hud.setHint(t.type === 'build' && t.kind === 'mainBuilding' ? 'Drag from corner to corner to draw the walls · R turns them' : HINTS[t.type]);
+    this.hud.setPlacing(this.touch && t.type !== 'none');
+    this.hud.setHint(this.toolHint());
     if (t.type === 'route') this.drawDraft();
+    // With fingers, the building is there from the start: you only move it.
+    if (this.touch && ((t.type === 'build' && t.kind !== 'mainBuilding') || t.type === 'move')) {
+      const m = t.type === 'move' ? this.world.building(t.id) : undefined;
+      const at = m ? this.world.rectOf(m) : this.middle();
+      if (at) this.previewBuild({ x: at.x, y: at.y });
+    }
+    this.refreshConfirm();
+  }
+
+  private toolHint(): string {
+    const t = this.tool;
+    if (t.type === 'build' && t.kind === 'mainBuilding') return `Drag from corner to corner to draw the walls${this.touch ? ' · two fingers move the map' : ' · R turns them'}`;
+    return (this.touch && TOUCH_HINTS[t.type]) || HINTS[t.type];
+  }
+
+  /** The point of the map in the middle of the screen. */
+  private middle(): Pt | null {
+    const r = this.stage.canvas.getBoundingClientRect();
+    return this.pointAt(r.left + r.width / 2, r.top + r.height * 0.46);
+  }
+
+  // ---------- fingers: choose first, then confirm ----------
+
+  /** The Build button: what it would do now, or hidden while there's nothing to say yes to. */
+  private refreshConfirm(): void {
+    const t = this.tool;
+    const n = (v: number) => v.toLocaleString('en-US');
+    if (!this.touch) return this.hud.setConfirm(null);
+    if (t.type === 'build' && t.kind === 'mainBuilding') {
+      if (!this.mainDraw) return this.hud.setConfirm(null);
+      const r = this.world.canPlaceMainFree(this.mainDraw.rect);
+      return this.hud.setConfirm('Build', r.ok ? n(r.cost!) : '', r.ok);
+    }
+    if ((t.type === 'build' || t.type === 'move') && this.ghostAt && this.ghost) {
+      const g = this.ghost;
+      if (t.type === 'move') return this.hud.setConfirm('Move here', '', g.check.ok);
+      return this.hud.setConfirm('Build', n(this.world.freeCost(t.kind, g.x, g.y, g.a, undefined, t.design)), g.check.ok);
+    }
+    if (t.type === 'path' && this.pathPlan) return this.hud.setConfirm('Build', n(this.pathPlan.plan.cost), this.pathPlan.plan.add.length + this.pathPlan.plan.links.length > 0);
+    if (t.type === 'land' && this.plotPick) {
+      const p = this.world.plotAt(this.plotPick.x, this.plotPick.y)!;
+      return this.hud.setConfirm('Buy', n(this.world.priceOf(p.id)), this.world.canBuyPlot(p.id).ok);
+    }
+    if (t.type === 'demolish' && this.marks.size) return this.hud.setConfirm('Bulldoze', this.marks.size > 1 ? `${this.marks.size} things` : '', true);
+    this.hud.setConfirm(null);
+  }
+
+  /** Yes: do what is shown. The tool stays, ready for the next one. */
+  private confirm(): void {
+    const t = this.tool;
+    if (t.type === 'build' && t.kind === 'mainBuilding') {
+      if (this.mainDraw && this.world.canPlaceMainFree(this.mainDraw.rect).ok) this.placeMainDrawn();
+    } else if (t.type === 'build' && this.ghostAt) this.tryBuild(this.ghostAt);
+    else if (t.type === 'move' && this.ghostAt) this.tryMove(this.ghostAt);
+    else if (t.type === 'path' && this.pathPlan) {
+      const { line } = this.pathPlan;
+      this.pathPlan = null;
+      this.layPath(line);
+      this.view.hideGhost();
+      this.hud.setHint(this.toolHint());
+    } else if (t.type === 'land' && this.plotPick) {
+      this.tryBuyLand(this.plotPick);
+      this.plotPick = null;
+      this.view.hideGhost();
+      this.hud.setHint(this.toolHint());
+    } else if (t.type === 'demolish') this.clearMarks();
+    this.refreshConfirm();
+  }
+
+  /** Draw again what is waiting for a yes, after two fingers moved the map. */
+  private showWaiting(): void {
+    const t = this.tool;
+    if ((t.type === 'build' && t.kind !== 'mainBuilding') || t.type === 'move') {
+      if (this.ghostAt) this.previewBuild(this.ghostAt);
+    } else if (this.mainDraw) this.drawMain(this.ghostAt ?? this.mainDraw.from);
+    else if (this.pathPlan) this.showPlan(this.pathPlan.plan);
+    else if (this.marks.size) this.showMarks();
+    else if (!this.plotPick) this.view.hideGhost();
+    this.refreshConfirm();
+  }
+
+  /** Is the finger on the building being placed? Small ones get some room around them. */
+  private overGhost(p: Pt): boolean {
+    const g = this.ghost;
+    const kind = this.tool.type === 'build' ? this.tool.kind : this.movingBuilding()?.kind;
+    if (!g || !this.ghostAt || !kind) return false;
+    const size = this.movingBuilding()?.plot ?? BUILDINGS[kind];
+    const l = toLocal(g, p.x, p.y);
+    const room = 26 * this.stage.unitsPerPixel();
+    return Math.abs(l.x) < size.w / 2 + room && Math.abs(l.y) < size.h / 2 + room;
+  }
+
+  private pickPlot(t: Tile): void {
+    const plot = this.world.plotAt(t.x, t.y);
+    if (!plot || plot.owned) return;
+    const check = this.world.canBuyPlot(plot.id);
+    this.plotPick = t;
+    const tiles: Tile[] = [];
+    for (let y = plot.y; y < plot.y + plot.h; y++) for (let x = plot.x; x < plot.x + plot.w; x++) tiles.push({ x, y });
+    this.view.highlight(tiles, check.ok ? 'ok' : 'bad');
+    this.hud.setHint(check.ok ? `${this.world.priceOf(plot.id).toLocaleString('en-US')} coins for this land` : check.reason);
+    this.refreshConfirm();
+  }
+
+  /** Pick something to bulldoze, or drop it again with a second tap. A drag only takes paths, jungle and rock. */
+  private mark(p: Pt, clientX: number, clientY: number, dragging: boolean): void {
+    const t = { x: Math.floor(p.x), y: Math.floor(p.y) };
+    const b = this.buildingUnder(clientX, clientY);
+    const n = b ? null : this.world.nearestNode(p.x, p.y, 0.7);
+    if (b && dragging) return;
+    if (b && BUILDINGS[b.kind].fixed) return this.hud.toast('This one stays where it is');
+    if (!b && !n && !this.world.clearCost(t.x, t.y)) return;
+    const m: Mark = b ? { ...t, building: b.id } : n ? { x: n.x, y: n.y, path: true } : t;
+    const key = b ? `b${b.id}` : `${n ? 'p' : 't'}${m.x},${m.y}`;
+    if (!this.marks.has(key)) this.marks.set(key, m);
+    else if (!dragging) this.marks.delete(key);
+    this.showMarks();
+    this.refreshConfirm();
+  }
+
+  private showMarks(): void {
+    const all = [...this.marks.values()];
+    this.view.showMarks(all.filter((m) => m.building === undefined), all.flatMap((m) => (m.building !== undefined ? (this.world.building(m.building) ?? []) : [])));
+    this.hud.setHint(all.length ? 'Tap one again to leave it' : this.toolHint());
+  }
+
+  private clearMarks(): void {
+    this.history.begin();
+    let done = 0;
+    let why = '';
+    // Buildings first: a path in use can only go once its building has.
+    for (const m of [...this.marks.values()].sort((a, b) => Number(b.building !== undefined) - Number(a.building !== undefined))) {
+      const r = m.building !== undefined ? this.world.removeBuilding(m.building) : m.path ? this.world.removePath(m.x, m.y) : this.world.clearNature(m.x, m.y);
+      if (r.ok) {
+        done++;
+        this.history.touch();
+      } else why = r.reason;
+    }
+    this.history.commit();
+    this.marks.clear();
+    this.view.hideGhost();
+    this.hud.setHint(this.toolHint());
+    this.sfx.play(done ? 'place' : 'error');
+    if (why) this.hud.toast(why);
   }
 
   // ---------- activities (Pass 4 step 3) ----------
@@ -1423,7 +1608,8 @@ export class Game {
       return this.drawDraft();
     }
     if (this.history.undo()) this.hud.toast('Undone', 'info');
-    if (this.tool.type === 'build' && this.ghostAt) this.previewBuild(this.ghostAt);
+    if (this.touch) this.showWaiting();
+    else if (this.tool.type === 'build' && this.ghostAt) this.previewBuild(this.ghostAt);
   }
 
   private newIsland(): void {
@@ -1613,6 +1799,7 @@ export class Game {
     this.ghost = suggest(this.world, kind, p.x, p.y, { turn: tool.turn, snap: this.snap, moving, design });
     this.view.showGhost(kind, this.ghost, this.ghost.check.ok, moving);
     this.explainGhost(kind, moving, design);
+    this.refreshConfirm();
   }
 
   /** One short line under the ghost: the price and how good the spot is, or why it can't go there. */
@@ -1623,7 +1810,7 @@ export class Game {
     const reached = moving || this.world.hasPath({ id: -1, kind, x: Math.floor(g.x), y: Math.floor(g.y), rot: 0, builtDay: 0, free: { x: g.x, y: g.y, a: g.a } });
     const price = `${cost.toLocaleString('en-US')} coins${reached ? '' : ' · ⚠ no path yet'}`;
     const def = BUILDINGS[kind];
-    if (def.decor || kind === 'mainBuilding') return this.hud.setHint(`${price} · R turns it`);
+    if (def.decor || kind === 'mainBuilding') return this.hud.setHint(this.touch ? price : `${price} · R turns it`);
     // What this spot is worth, so moving the ghost around is a small game of its own.
     const s = spotOf(this.world, this.sim.appeal, kind, { x: g.x, y: g.y, w: def.w, h: def.h, a: g.a }, moving);
     const why = s.notes.map((n) => `${n.ok ? '+' : '−'} ${n.text}`).join(' · ');
@@ -1698,6 +1885,13 @@ export class Game {
       if (r.building) this.popCoins(r.building, -cost);
       if (r.building && !this.world.hasPath(r.building)) this.hud.toast(BUILDINGS[kind].passive ? 'Built. Guests need a path to the beach to use it' : 'Built. Guests can use it once a path reaches it', 'info');
     }
+    if (r.ok && this.touch) {
+      // The next one waits for a new spot.
+      this.ghostAt = this.ghost = null;
+      this.view.hideGhost();
+      this.hud.setHint('Built. Tap where the next one goes, or Cancel to stop');
+      return this.refreshConfirm();
+    }
     this.previewBuild(p);
   }
 
@@ -1734,7 +1928,15 @@ export class Game {
     this.stroke = null;
     if (!at) return;
     const n = this.world.nearestNode(at.x, at.y, 14);
-    const r = this.history.run(() => this.world.drawPath(line ?? (n ? this.world.bendAround([this.world.nodePos(n), at]) : [at])));
+    const way = line ?? (n ? this.world.bendAround([this.world.nodePos(n), at]) : [at]);
+    if (!this.touch) return this.layPath(way);
+    this.pathPlan = { line: way, plan: this.world.planPath(way) };
+    this.showPlan(this.pathPlan.plan);
+    this.refreshConfirm();
+  }
+
+  private layPath(line: Pt[]): void {
+    const r = this.history.run(() => this.world.drawPath(line));
     if (!r.ok) {
       this.sfx.play('error');
       return this.hud.toast(r.reason);
@@ -1770,6 +1972,8 @@ export class Game {
   private onTrayDown(item: TrayItem, e: PointerEvent): void {
     // Tapping the card you already have picked puts it down; dragging it still builds.
     const again = this.tool.type === 'build' && (this.tool.design !== undefined ? `design:${this.tool.design}` : this.tool.kind) === item;
+    // A finger may be about to swipe the cards or hold one for details: pick it when it lifts.
+    if (this.touch) return void (this.trayDrag = { item, sx: e.clientX, sy: e.clientY, moved: false, again, wait: e.timeStamp });
     if (this.selectTrayItem(item)) this.trayDrag = { item, sx: e.clientX, sy: e.clientY, moved: false, again };
   }
 
@@ -1799,6 +2003,21 @@ export class Game {
   }
 
   private bindInput(canvas: HTMLCanvasElement): void {
+    this.touch = window.matchMedia('(pointer: coarse)').matches;
+    this.hud.setTouch(this.touch);
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.fling = null;
+        const touch = e.pointerType !== 'mouse';
+        if (touch === this.touch) return;
+        this.touch = touch;
+        this.hud.setTouch(touch);
+        // Switched halfway: nothing is left waiting for a button that isn't there.
+        if (this.tool.type !== 'none' && this.tool.type !== 'route') this.setTool({ type: 'none' });
+      },
+      { capture: true, passive: true },
+    );
     for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel']) window.addEventListener(ev, () => (this.lastInput = performance.now()), { passive: true });
     // Drags that start on a tray card.
     window.addEventListener('pointermove', (e) => this.dragCardTo(e, canvas));
@@ -1810,6 +2029,12 @@ export class Game {
     window.addEventListener('pointermove', (e) => {
       const d = this.trayDrag;
       if (!d) return;
+      if (d.wait !== undefined) {
+        // Pulled up out of the row: carry it onto the map.
+        if (d.sy - e.clientY < 24) return;
+        d.wait = undefined;
+        if (!this.selectTrayItem(d.item)) return void (this.trayDrag = null);
+      }
       if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > TAP_SLOP) d.moved = true;
       if (d.moved && document.elementFromPoint(e.clientX, e.clientY) === canvas && this.tool.type === 'build') {
         const p = this.pointAt(e.clientX, e.clientY);
@@ -1819,6 +2044,15 @@ export class Game {
     window.addEventListener('pointerup', (e) => {
       const d = this.trayDrag;
       this.trayDrag = null;
+      if (d?.wait !== undefined) {
+        // By the finger's own clock, so a busy moment never turns a tap into a long press.
+        if (e.timeStamp - d.wait < 430 && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) <= TOUCH_SLOP) {
+          this.hud.hideInfo();
+          this.selectTrayItem(d.item);
+        }
+        return;
+      }
+      if (this.touch) return;
       if (d && !d.moved && d.again) return this.setTool({ type: 'none' });
       if (!d || !d.moved || this.tool.type !== 'build') return;
       if (document.elementFromPoint(e.clientX, e.clientY) !== canvas) return this.view.hideGhost();
@@ -1948,6 +2182,7 @@ export class Game {
       w: m.size.w,
       h: m.size.h,
       interior: m.interior,
+      money: this.world.money,
       roomsInUse: wings.filter((x) => HOTEL_KINDS.includes(x.kind)).reduce((n, x) => n + this.sim.occupancy(x.id), 0),
       has: (topic: string) => this.sim.hasTopic(topic),
       designs: this.world.designs,
@@ -2070,6 +2305,7 @@ export class Game {
     const r = this.world.canPlaceMainFree(d.rect);
     this.view.showPlan(d.rect, r.ok);
     this.hud.setHint(r.ok ? `${w} × ${h} tiles · ${r.cost!.toLocaleString('en-US')} coins for the walls` : `${w} × ${h}: ${r.reason}`);
+    this.refreshConfirm();
   }
 
   private placeMainDrawn(): void {
@@ -2119,9 +2355,12 @@ export class Game {
     if (this.ptrs.size === 2) {
       // Second finger: switch to pan + pinch and drop whatever the first finger was doing.
       this.stroke = null;
-      this.mainDraw = null;
+      if (!this.wallGrab) this.backToOldWalls();
+      this.wallGrab = this.grab = null;
       this.endSweep();
       this.press = 'gesture';
+      this.twist = 0;
+      if (this.touch) return this.showWaiting();
       this.view.hideGhost();
       return;
     }
@@ -2144,6 +2383,7 @@ export class Game {
     }
     this.press = 'tool';
     const pt = this.pointAt(e.clientX, e.clientY);
+    if (this.touch && this.fingerDown(pt)) return;
     const t = pt && { x: Math.floor(pt.x), y: Math.floor(pt.y) };
     if (this.tool.type === 'route') {
       if (t) this.routeTo(t);
@@ -2170,6 +2410,44 @@ export class Game {
     }
     if (this.tool.type === 'path') this.stroke = pt ? [pt] : null;
     this.previewHover(pt, e.clientX, e.clientY);
+  }
+
+  /** One finger with a tool: hold the building or the walls to move them; anywhere else moves the map. True when dealt with. */
+  private fingerDown(pt: Pt | null): boolean {
+    const t = this.tool;
+    if (t.type === 'build' && t.kind === 'mainBuilding') {
+      const d = this.mainDraw;
+      if (!d || !pt) return false;
+      const l = toLocal(d.rect, pt.x, pt.y);
+      if (Math.abs(l.x) <= d.rect.w / 2 && Math.abs(l.y) <= d.rect.h / 2) this.wallGrab = pt;
+      else this.oldWalls = { from: d.from, rect: d.rect };
+      return !!this.wallGrab;
+    }
+    if (t.type === 'build' || t.type === 'move') {
+      if (pt && this.overGhost(pt)) this.grab = { x: this.ghostAt!.x - pt.x, y: this.ghostAt!.y - pt.y };
+      else this.press = 'pan';
+      return true;
+    }
+    if (t.type === 'land') this.press = 'pan';
+    return t.type === 'land' || t.type === 'demolish';
+  }
+
+  /** Drop the walls being drawn; the ones that waited before come back. */
+  private backToOldWalls(): { from: Pt; rect: Rect } | null {
+    const old = this.touch ? this.oldWalls : null;
+    this.oldWalls = null;
+    this.mainDraw = old && { ...old };
+    // The far corner is the first one mirrored in the middle.
+    if (old) this.ghostAt = { x: 2 * old.rect.x - old.from.x, y: 2 * old.rect.y - old.from.y };
+    return old;
+  }
+
+  private shiftWalls(dx: number, dy: number): void {
+    const d = this.mainDraw;
+    if (!d) return;
+    const to = this.ghostAt ?? d.from;
+    d.from = { x: d.from.x + dx, y: d.from.y + dy };
+    this.drawMain({ x: to.x + dx, y: to.y + dy });
   }
 
   private endSweep(): void {
@@ -2203,18 +2481,39 @@ export class Game {
       let da = Math.atan2(b2.y - a2.y, b2.x - a2.x) - Math.atan2(b.y - a.y, b.x - a.x);
       if (da > Math.PI) da -= Math.PI * 2;
       if (da < -Math.PI) da += Math.PI * 2;
-      this.stage.orbit(da, 0);
+      // A little twist is just a pinch: turn only once it's clearly meant.
+      const was = Math.abs(this.twist) > 0.2;
+      this.twist += da;
+      if (was) this.stage.orbit(da, 0);
       return;
     }
 
     p.x = e.clientX;
     p.y = e.clientY;
     if (this.press === 'orbit') return this.stage.orbit((px - p.x) * 0.006, (p.y - py) * 0.005);
-    if (this.press === 'pan') return this.stage.panScreen(px, py, p.x, p.y);
+    if (this.press === 'pan') {
+      if (this.touch) {
+        const now = performance.now();
+        const dt = Math.max(8, now - this.swipe.at) / 1000;
+        const mix = this.swipe.at && dt < 0.1 ? 0.6 : 0;
+        this.swipe = { x: this.swipe.x * mix + ((p.x - px) / dt) * (1 - mix), y: this.swipe.y * mix + ((p.y - py) / dt) * (1 - mix), at: now };
+      }
+      return this.stage.panScreen(px, py, p.x, p.y);
+    }
     if (this.press !== 'tool') return;
 
     const pt = this.pointAt(e.clientX, e.clientY);
     if (!pt) return;
+    if (this.grab) return this.previewBuild({ x: pt.x + this.grab.x, y: pt.y + this.grab.y });
+    if (this.wallGrab) {
+      this.shiftWalls(pt.x - this.wallGrab.x, pt.y - this.wallGrab.y);
+      this.wallGrab = pt;
+      return;
+    }
+    if (this.touch && this.tool.type === 'demolish') {
+      if (Math.hypot(p.x - p.sx, p.y - p.sy) > TOUCH_SLOP) this.mark(pt, e.clientX, e.clientY, true);
+      return;
+    }
     const t = { x: Math.floor(pt.x), y: Math.floor(pt.y) };
     if (this.tool.type === 'route') return this.routeTo(t);
     if (this.tool.type === 'beach') return this.paintBeach(t);
@@ -2242,30 +2541,55 @@ export class Game {
     }
     this.press = 'none';
     if (press === 'gesture') {
-      if (e.pointerType !== 'mouse') this.view.hideGhost();
+      if (this.touch) this.showWaiting();
+      else if (e.pointerType !== 'mouse') this.view.hideGhost();
       return;
     }
 
-    const tap = Math.hypot(p.x - p.sx, p.y - p.sy) <= TAP_SLOP;
+    const tap = Math.hypot(p.x - p.sx, p.y - p.sy) <= (this.touch ? TOUCH_SLOP : TAP_SLOP);
     const pt = this.pointAt(e.clientX, e.clientY);
     const t = pt && { x: Math.floor(pt.x), y: Math.floor(pt.y) };
+    const held = this.grab ?? this.wallGrab;
+    this.grab = this.wallGrab = null;
     if (cancelled) {
       this.stroke = null;
-      this.mainDraw = null;
+      if (!held) this.backToOldWalls();
       this.endSweep();
+      if (this.touch) return this.showWaiting();
       return this.view.hideGhost();
     }
     if (press === 'pan' || press === 'orbit') {
       // Laptop: a right click (without dragging) cancels what you're building.
       if (tap && p.btn === 2 && e.pointerType === 'mouse') return this.cancelTool();
       if (tap && this.tool.type === 'none') this.inspect(e.clientX, e.clientY);
+      else if (tap && pt && (this.tool.type === 'build' || this.tool.type === 'move')) this.previewBuild(pt);
+      else if (tap && t && this.tool.type === 'land') this.pickPlot(t);
+      if (this.touch && !tap && press === 'pan' && performance.now() - this.swipe.at < 60 && !this.settings.reduceMotion) this.fling = { x: this.swipe.x, y: this.swipe.y };
+      this.swipe.at = 0;
       return;
     }
     if (press !== 'tool') return;
+    if (this.touch) {
+      if (held) return;
+      if (this.tool.type === 'demolish') {
+        if (tap && pt) this.mark(pt, e.clientX, e.clientY, false);
+        return;
+      }
+      if (this.tool.type === 'build' && this.tool.kind === 'mainBuilding') {
+        // A tap brings the walls you drew here; a drag drew new ones.
+        if (tap) {
+          const old = this.backToOldWalls();
+          if (old && pt) this.shiftWalls(pt.x - old.rect.x, pt.y - old.rect.y);
+          else this.showWaiting();
+        }
+        this.oldWalls = null;
+        return this.refreshConfirm();
+      }
+    }
     switch (this.tool.type) {
       case 'path':
         this.endStroke(tap);
-        if (e.pointerType !== 'mouse') this.view.hideGhost();
+        if (e.pointerType !== 'mouse' && !this.touch) this.view.hideGhost();
         return;
       case 'build':
         if (this.tool.kind === 'mainBuilding') return this.placeMainDrawn();

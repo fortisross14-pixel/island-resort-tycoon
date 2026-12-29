@@ -481,6 +481,14 @@ export class WorldView {
     this.stage.requestRender();
   }
 
+  /** Everything picked to bulldoze. */
+  showMarks(tiles: Tile[], buildings: Building[]): void {
+    clear(this.ghostGroup);
+    clear(this.highlightGroup);
+    for (const b of buildings) for (const r of this.world.rectsOf(b)) this.plate(r, this.floorOf(b), 'bad');
+    this.addTiles(tiles, 'bad');
+  }
+
   hideGhost(): void {
     if (!this.ghostGroup.children.length && !this.highlightGroup.children.length) return;
     clear(this.ghostGroup);

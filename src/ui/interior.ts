@@ -78,6 +78,7 @@ export interface InteriorView {
   w: number;
   h: number;
   interior: Interior;
+  money: number;
   roomsInUse: number;
   has(topic: string): boolean;
   wings: WingInfo[];
@@ -124,6 +125,8 @@ export class InteriorEditor {
   private pickedCell: number | null = null;
   private fill = true;
   private undoStack: Array<{ int: Interior; cost: number }> = [];
+  /** Placed with a finger, waiting for Build. */
+  private wait: { from: { x: number; y: number }; to: { x: number; y: number }; dragged: boolean } | null = null;
   private down: { x: number; y: number; cx: number; cy: number; moved: boolean; pan: boolean } | null = null;
   private touches = new Map<number, { x: number; y: number }>();
   private pinch = 0;
@@ -151,6 +154,7 @@ export class InteriorEditor {
         <div class="int-labels" data-labels aria-hidden="true"></div>
         <nav class="int-floors" data-floors></nav>
         <div class="int-zoom"><button data-zoom="1.35" aria-label="Zoom in">+</button><button data-zoom="0.74" aria-label="Zoom out">−</button></div>
+        <div class="int-yes" data-yes hidden><button data-turnit>⟳ Turn</button><button data-no>✕ Cancel</button><button class="go" data-build></button></div>
         <p class="int-msg" data-msg role="status"></p>
       </div>
       <section class="int-card" data-card></section>`;
@@ -170,7 +174,7 @@ export class InteriorEditor {
       this.down = null;
       this.scene?.setGhost(null);
     });
-    canvas.addEventListener('pointerleave', () => !this.down && this.scene?.setGhost(null));
+    canvas.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && !this.down && this.scene?.setGhost(null));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -243,6 +247,21 @@ export class InteriorEditor {
   }
 
   private onClick(t: HTMLElement): void {
+    if (t.closest('[data-build]') && this.wait) {
+      const w = this.wait;
+      return this.apply(w.from, w.to, w.dragged);
+    }
+    if (t.closest('[data-turnit]')) {
+      this.turn();
+      return this.showWait();
+    }
+    // Anything else you tap, Cancel too, drops what was waiting; the plan itself moves it.
+    if (this.wait && !t.closest('canvas')) {
+      this.wait = null;
+      this.showWait();
+      this.say('');
+    }
+    if (t.closest('[data-no]')) return;
     const b = t.closest<HTMLElement>('button');
     const v = this.view;
     if (!b || !v) return;
@@ -337,10 +356,44 @@ export class InteriorEditor {
       // Two fingers look around: forget the stroke the first one began.
       this.down = null;
       this.pinch = this.spread();
-      return this.scene?.setGhost(null);
+      return this.showWait();
     }
     this.down = { ...p, cx: e.clientX, cy: e.clientY, moved: false, pan: e.button !== 0 || this.tool.t === 'look' };
     if (!this.down.pan) this.preview(p);
+  }
+
+  /** Show again what waits for Build, with its price. */
+  private showWait(): void {
+    const yes = this.q('[data-yes]');
+    const w = this.wait;
+    const v = this.view!;
+    yes.hidden = !w;
+    this.scene?.setGhost(null);
+    if (!w) return;
+    this.down = { ...w.from, cx: 0, cy: 0, moved: w.dragged, pan: false };
+    this.preview(w.to);
+    this.down = null;
+    const c = this.cellOf(w.to);
+    let next: Interior | null = null;
+    let why = '';
+    if (this.tool.t === 'design') {
+      const r = c && this.stamp(c);
+      if (r?.ok) next = r.int;
+      else why = r ? r.reason : 'Tap a tile inside';
+    } else {
+      const p = this.roomPlan(w.from, w.to, w.dragged);
+      if (p && 'next' in p) {
+        next = editCost(v.w, v.h, v.interior, p.full) > v.money ? p.next : p.full;
+      } else why = p?.reason ?? 'Tap a tile inside';
+    }
+    const cost = next ? editCost(v.w, v.h, v.interior, next) : 0;
+    if (cost > v.money) why = 'Not enough coins';
+    if (why) this.say(why, true);
+    else if (this.tool.t === 'design') this.say('Tap another spot to move it');
+    this.q('[data-turnit]').hidden = this.tool.t !== 'design';
+    const b = this.q<HTMLButtonElement>('[data-build]');
+    b.disabled = !!why || !next;
+    b.textContent = `✓ Build${next && !why ? ` · ${coins(cost)}` : ''}`;
   }
 
   private spread(): number {
@@ -359,7 +412,7 @@ export class InteriorEditor {
       return;
     }
     const d = this.down;
-    if (d && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > 8) d.moved = true;
+    if (d && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > (e.pointerType === 'mouse' ? 8 : 14)) d.moved = true;
     if (d?.pan) {
       if (d.moved && was) this.scene?.panBy(e.clientX - was.x, e.clientY - was.y);
       return;
@@ -375,7 +428,11 @@ export class InteriorEditor {
     if (!d) return;
     this.scene?.setGhost(null);
     const p = this.scene?.pointAt(e.clientX, e.clientY);
-    if (!p || (d.pan && d.moved) || e.button !== 0) return;
+    if (!p || (d.pan && d.moved) || e.button !== 0) return this.showWait();
+    if (e.pointerType !== 'mouse' && (this.tool.t === 'design' || this.tool.t === 'room')) {
+      this.wait = { from: d, to: p, dragged: d.moved };
+      return this.showWait();
+    }
     this.apply(d, p, d.moved);
   }
 
@@ -489,6 +546,30 @@ export class InteriorEditor {
     return r.use !== 'hall' || !(r.cells.includes(stairsCell(interior)) || r.cells.includes(wayIn));
   }
 
+  /** What a drag or a tap with a kind of room would do. */
+  private roomPlan(from: { x: number; y: number }, to: { x: number; y: number }, dragged: boolean): { next: Interior; full: Interior; cell: number } | { reason: string } | null {
+    if (this.tool.t !== 'room') return null;
+    const v = this.view!;
+    const f = this.floor;
+    const c = this.cellOf(to);
+    const use = this.tool.use;
+    const a = this.cellOf(from, true)!;
+    const b = this.cellOf(to, true)!;
+    let next: Interior;
+    if (dragged && (a.x !== b.x || a.y !== b.y)) {
+      const n = (Math.abs(a.x - b.x) + 1) * (Math.abs(a.y - b.y) + 1);
+      if (n < USES[use].min) return { reason: `A ${USES[use].name} needs ${USES[use].min} tiles` };
+      next = drawRoom(v.interior, v.w, v.h, f, a.x, a.y, b.x, b.y, use);
+    } else {
+      if (!c) return null;
+      const r = roomAt(this.rooms, f, c.y * v.w + c.x);
+      if (!r || (use !== 'hall' && !this.closed(r))) return { reason: 'Drag a box to build it, or wall off an area and tap it' };
+      next = setUse(v.interior, v.w, v.h, f, c.y * v.w + c.x, use);
+    }
+    const cell = b.y * v.w + b.x;
+    return { next, cell, full: this.fill ? furnish(next, v.w, v.h, f, cell, (x) => v.has(x), this.level) : next };
+  }
+
   private apply(from: { x: number; y: number }, to: { x: number; y: number }, dragged: boolean): void {
     const v = this.view!;
     const c = this.cellOf(to);
@@ -519,22 +600,10 @@ export class InteriorEditor {
         return r.ok ? this.commit(r.int) : this.say(r.reason, true);
       }
       case 'room': {
-        const use = this.tool.use;
-        const a = this.cellOf(from, true)!;
-        const b = this.cellOf(to, true)!;
-        let next: Interior;
-        if (dragged && (a.x !== b.x || a.y !== b.y)) {
-          const n = (Math.abs(a.x - b.x) + 1) * (Math.abs(a.y - b.y) + 1);
-          if (n < USES[use].min) return this.say(`A ${USES[use].name} needs ${USES[use].min} tiles`, true);
-          next = drawRoom(v.interior, v.w, v.h, f, a.x, a.y, b.x, b.y, use);
-        } else {
-          if (!c) return;
-          const r = roomAt(this.rooms, f, c.y * v.w + c.x);
-          if (!r || (use !== 'hall' && !this.closed(r))) return this.say('Drag a box to build it, or wall off an area and tap it', true);
-          next = setUse(v.interior, v.w, v.h, f, c.y * v.w + c.x, use);
-        }
-        const cell = b.y * v.w + b.x;
-        const full = this.fill ? furnish(next, v.w, v.h, f, cell, (x) => v.has(x), this.level) : next;
+        const plan = this.roomPlan(from, to, dragged);
+        if (!plan) return;
+        if ('reason' in plan) return this.say(plan.reason, true);
+        const { next, full, cell } = plan;
         const done = () => (this.pickedCell = cell);
         // Short of coins for the furniture? The walls alone will do for now.
         const r = this.h.onEdit(full);
@@ -581,6 +650,8 @@ export class InteriorEditor {
 
   private settled(next: Interior, r: Done, then?: () => void): void {
     if (!r.ok) return this.say(r.reason, true);
+    this.wait = null;
+    this.showWait();
     this.undoStack.push({ int: this.view!.interior, cost: r.cost });
     then?.();
     this.say(r.cost > 0 ? `−${coins(r.cost)} coins` : r.cost < 0 ? `+${coins(r.cost)} coins back` : '');
@@ -617,6 +688,7 @@ export class InteriorEditor {
   }
 
   private hint(): string {
+    const keys = this.el.closest('.touch') ? '' : ' · R turns it';
     switch (this.tool.t) {
       case 'look': return this.picked() ? '' : 'Tap a room to see it, or pick a tool';
       case 'wall': return 'Drag along the grid to draw a wall';
@@ -624,8 +696,8 @@ export class InteriorEditor {
       case 'door': return 'Tap a wall to add a door, or a door to close it';
       case 'stairs': return 'Tap where the stairs should go';
       case 'room': return this.tool.use === 'hall' ? 'Tap a room to turn it back into hallway' : `Drag a box for the ${USES[this.tool.use].name}, or tap a walled-off area`;
-      case 'design': return 'Tap where the room should go · R turns it';
-      case 'item': return `Tap a tile for the ${ITEMS[this.tool.kind].name} · R turns it`;
+      case 'design': return `Tap where the room should go${keys}`;
+      case 'item': return `Tap a tile for the ${ITEMS[this.tool.kind].name}${keys}`;
       case 'take': return 'Tap furniture to take it out';
     }
   }

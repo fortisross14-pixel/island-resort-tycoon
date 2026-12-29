@@ -102,6 +102,9 @@ export interface HudHandlers {
   onDemolish(): void;
   onUndo(): void;
   onCancel(): void;
+  /** The Build button that shows when placing with a finger. */
+  onConfirm(): void;
+  onZoom(by: number): void;
   onNewIsland(): void;
   onSpeed(speed: Speed): void;
   onTab(tab: Tab): void;
@@ -390,6 +393,8 @@ export class Hud {
       <div class="view-turn" role="group" aria-label="Turn the view">
         <button class="glass" data-turn="-1" aria-label="Turn view left (Q)" title="Turn view left (Q)">${UI.rotate}</button>
         <button class="glass mirror" data-turn="1" aria-label="Turn view right (E)" title="Turn view right (E)">${UI.rotate}</button>
+        <button class="glass zoom" data-zoomby="1.4" aria-label="Zoom in">+</button>
+        <button class="glass zoom" data-zoomby="0.72" aria-label="Zoom out">−</button>
       </div>
       <div class="menu-pop ratings-pop glass" data-ratingspop hidden>
         <div class="rating-rows" data-ratingrows></div>
@@ -401,10 +406,12 @@ export class Hud {
       <div class="menu-pop glass" data-menupop hidden>
         <button data-new>Islands &amp; research…</button>
         <button data-lessons>Guide: learn to play…</button>
+        <button data-full hidden>Full screen <span>Off</span></button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
         <div class="version"><b>${buildName(BUILD)}</b><button data-update>Look for a newer version</button><p data-updatemsg role="status" aria-live="polite"></p></div>
-        <p class="keys">WASD move · right-drag turn and tilt · 1–9 build · R turn a building (Shift+wheel: finely) · Alt no snapping · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
+        <p class="keys for-touch">One finger moves the map · pinch to zoom · twist to turn it · hold a card for details</p>
+        <p class="keys for-mouse">WASD move · right-drag turn and tilt · 1–9 build · R turn a building (Shift+wheel: finely) · Alt no snapping · X bulldoze · L land · G guests · Space pause · Ctrl+Z undo</p>
       </div>
       <div class="toast" data-toast role="status" aria-live="polite"></div>
       <div class="banner" data-banner aria-live="polite"></div>
@@ -414,6 +421,7 @@ export class Hud {
         <button class="tool glass" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)">${UI.undo}<b>Undo</b></button>
         <button class="tool glass" data-demolish aria-label="Bulldoze (X)" title="Bulldoze (X): buildings, paths, jungle and rock">${UI.trash}<b>Bulldoze</b></button>
         <button class="tool stop" data-cancel aria-label="Stop building (Esc or right click)" title="Stop building (Esc or right click)">${UI.close}<b>Cancel</b></button>
+        <button class="tool confirm" data-confirm hidden>${UI.check}<b></b><small></small></button>
       </div>
       <section class="sheet glass" data-sheet hidden>
         <div class="pane" data-pane="build">
@@ -579,6 +587,15 @@ export class Hud {
     this.demolishBtn.addEventListener('click', () => h.onDemolish());
     this.undoBtn.addEventListener('click', () => h.onUndo());
     q('[data-cancel]').addEventListener('click', () => h.onCancel());
+    q('[data-confirm]').addEventListener('click', () => h.onConfirm());
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>('[data-zoomby]')) b.addEventListener('click', () => h.onZoom(Number(b.dataset.zoomby)));
+    const full = q<HTMLButtonElement>('[data-full]');
+    full.hidden = !document.fullscreenEnabled;
+    full.addEventListener('click', () => {
+      this.toggleMenu(false);
+      void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => this.toast('Full screen isn’t available here'));
+    });
+    document.addEventListener('fullscreenchange', () => (full.querySelector('span')!.textContent = document.fullscreenElement ? 'On' : 'Off'));
     this.infoPop.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       const edit = t.closest<HTMLElement>('[data-editdesign]');
@@ -605,6 +622,12 @@ export class Hud {
     new ResizeObserver(() => {
       if (this.sheet.offsetHeight) root.style.setProperty('--sheet-h', `${this.sheet.offsetHeight}px`);
     }).observe(this.sheet);
+    // Which rows of cards are too long to fit, so a sideways swipe scrolls them.
+    for (const row of root.querySelectorAll<HTMLElement>('.sheet .cards')) {
+      const check = () => row.classList.toggle('swipes', [row, ...row.querySelectorAll<HTMLElement>('.guest-cards')].some((r) => r.scrollWidth > r.clientWidth + 4));
+      new ResizeObserver(check).observe(row);
+      new MutationObserver(check).observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    }
   }
 
   /** A card in the build tray: picture, name and price. */
@@ -883,7 +906,7 @@ export class Hud {
     return false;
   }
 
-  private hideInfo(): void {
+  hideInfo(): void {
     this.infoPop.hidden = true;
     this.infoPop.classList.remove('wide');
     this.infoFor = null;
@@ -1283,6 +1306,25 @@ export class Hud {
 
   setUndo(enabled: boolean): void {
     this.undoBtn.disabled = !enabled;
+  }
+
+  /** Placing with a finger: the cards make room for the map. */
+  setPlacing(on: boolean): void {
+    this.root.classList.toggle('placing', on);
+  }
+
+  setTouch(on: boolean): void {
+    this.root.classList.toggle('touch', on);
+  }
+
+  /** The button that says yes to what's on the map, or null to hide it. */
+  setConfirm(label: string | null, detail = '', ok = true): void {
+    const b = this.root.querySelector<HTMLButtonElement>('[data-confirm]')!;
+    b.hidden = label === null;
+    if (label === null) return;
+    b.disabled = !ok;
+    b.querySelector('b')!.textContent = label;
+    b.querySelector('small')!.textContent = detail;
   }
 
   setHint(text: string): void {

@@ -40,7 +40,10 @@ html, body {
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #hud button, #hud .chip, #hud .sheet, #hud .panel, #hud .goals-panel, #hud .infopop, #hud .menu-pop, #hud .report-backdrop { pointer-events: auto; }
-button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: none; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: pan-x pan-y; }
+/* Cards can be carried onto the map in any direction; in a row too long for the screen, swipe to scroll and pull up to carry. */
+.sheet .cards .card { touch-action: none; }
+.sheet .cards.swipes .card { touch-action: pan-x; }
 button:disabled { cursor: default; opacity: 0.4; }
 :focus-visible { outline: 3px solid var(--lagoon); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -517,6 +520,30 @@ button:disabled { cursor: default; opacity: 0.4; }
 .tool .ico { font-size: 24px; }
 .tool.active { background: var(--bad); color: #fff; }
 .tool.done { background: linear-gradient(160deg, #2a9a63, var(--good)); color: #fff; box-shadow: 0 6px 16px rgba(29, 122, 73, 0.4); }
+
+/* Placing with a finger: the cards step aside, and the buttons sit under your right thumb. */
+.placing .sheet { display: none; }
+.placing .hint { bottom: calc(var(--bottom) + var(--dock-h) + 12px); font-size: 15px; }
+.placing .tools { bottom: calc(var(--bottom) + var(--dock-h) + 10px); align-items: flex-end; }
+.touch .tool { min-width: 68px; height: 58px; }
+.placing [data-demolish] { display: none; }
+.tool.confirm { min-width: 104px; height: 76px; border-radius: 24px; background: linear-gradient(160deg, #2a9a63, var(--good)); color: #fff; box-shadow: 0 8px 20px rgba(29, 122, 73, 0.45); }
+.tool.confirm b { font-size: 17px; line-height: 20px; }
+.tool.confirm small { font-size: 13px; line-height: 15px; font-weight: 800; }
+.tool.confirm small:empty { display: none; }
+.tool.confirm:disabled { background: #6c7f84; box-shadow: none; opacity: 0.85; }
+.view-turn .zoom { font-size: 24px; font-weight: 700; line-height: 1; }
+.touch .view-turn button { width: 48px; height: 48px; }
+.keys.for-touch, .touch .keys.for-mouse { display: none; }
+.touch .keys.for-touch { display: block; }
+@media (max-width: 480px) { .view-turn .zoom { display: none; } }
+@media (min-width: 940px) {
+  /* Wide screens have room beside the dock. */
+  .tools, .sheet-open .tools, .placing .tools { bottom: var(--bottom); }
+}
+@media (min-width: 1180px) {
+  #hud:not(.sheet-open) .panel { max-height: calc(100% - 84px); }
+}
 
 /* ---------- card info popover ---------- */
 .infopop {
@@ -1118,6 +1145,10 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 .int-zoom button { font-size: 20px; }
 .int-msg { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 28px); padding: 9px 16px; border-radius: 18px; background: rgba(16, 50, 59, 0.88); color: #fff; font-weight: 700; font-size: 14px; text-align: center; pointer-events: none; }
 .int-msg:empty { display: none; }
+.int-yes { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px; border-radius: 22px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 8px 26px rgba(16, 50, 59, 0.3); white-space: nowrap; }
+.int-yes button { min-height: 52px; padding: 0 16px; border-radius: 16px; font-weight: 800; background: rgba(16, 50, 59, 0.07); }
+.int-yes .go { background: var(--good); color: #fff; }
+.int-yes .go:disabled { background: #6c7f84; }
 .int-msg.bad { background: var(--bad); }
 .int-card { grid-area: card; background: #fff; border-left: 1px solid rgba(16, 50, 59, 0.1); padding: 14px 16px; overflow-y: auto; }
 .int-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

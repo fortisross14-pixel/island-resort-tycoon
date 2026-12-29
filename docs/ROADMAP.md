@@ -510,3 +510,15 @@ Feedback: the tutorial should go deeper.
       room designer too.
 - [x] **Any time.** Each lesson offers the next; all of them are under Guide in the ⋯ menu, for any
       resort. The clock stops when a lesson starts.
+
+## Pass 15 — Made for a tablet ✅
+
+Feedback: mostly played on a Samsung tablet, held sideways.
+
+- [x] **Choose, then build.** With a finger, nothing is built until the big Build button is tapped.
+      Tap or drag to move a building first. The same goes for paths, land, bulldozing, moving, the
+      Main Building's walls and its rooms. A mouse still builds with a click.
+- [x] **One finger moves the map**, also while placing; pinch zooms, a clear twist turns, a swipe
+      glides. Zoom buttons for one hand.
+- [x] **Room for the map.** The cards step aside while you place; buttons sit under the right thumb.
+- [x] **Swiping works on cards and lists** (buttons used to block it), and Full screen is in the menu.
