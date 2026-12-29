@@ -566,3 +566,18 @@ Step 2 of the loop plan, after "This is actually very fun" about the check-in ch
 - `sim.hosting` turns it all on; it is off by default for older tests and playtests.
 
 Next: seasons (goal, review, stopping point).
+
+## Pass 19 — Seasons ✅
+
+Step 3 of the loop plan: a session gets a start, a goal and a place to stop.
+
+- **A season is three months** (`src/sim/season.ts`). You pick one of three goals: usually a boat to host, something about your guests and something about the resort. Which goals come up depends on what you have; one that also helps the next medal says so.
+- **Two stars:** reaching the goal pays 10–20 XP, going further 5 more. A missed goal costs nothing and is offered again.
+- **The review** shows goal, hearts, rating, profit and the next medal, then "Stop here for today" or the next goal. Continue on the home screen brings it back.
+- **The goal's boat** is always among the month's three, marked "Your goal". Progress stays in the top bar, for free play too.
+- **They replace the small random monthly goals**, which paid coins for whatever you did anyway.
+- **Saves from before** pick their first goal at the end of the month. With the guide, the first season's goal (win 5 hearts) is set for you.
+- Fixed: Enter on the monthly report started the month without the boat you chose.
+- **Reach:** the scripted player, going after its goals, reached 58 of 128 (two missions on small islands, two on bigger ones). Weakest: rating (2 of 12), the Honeymoon cruise (1 of 8) and the Family ferry (0 of 5). Watch these when real play comes in.
+
+Next: pick three upgrades to bring, and room designs that travel with you.

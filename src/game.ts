@@ -15,6 +15,7 @@ import { History } from './sim/history';
 import { World, manhattanSteps, type Building, type PathPlan, type Tile } from './sim/world';
 import { GUEST_TYPES, type NightReport, Sim, TICK, type Guest, type SimEvent } from './sim/sim';
 import { THANKS, boatDef, getOn } from './sim/boats';
+import { SeasonView, seasonChip, seasonLine, seasonPanel } from './ui/seasonView';
 import { boatCards, wayHtml, wishText } from './ui/boatView';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
@@ -152,6 +153,7 @@ export class Game {
   private roomPops = new Map<number, number>();
   private panel: InfoPanel;
   private report: NightReportView;
+  private season: SeasonView;
   private goals: GoalsView;
   private newGame: HomeScreen;
   /** What carries over between missions: experience, research and medals (Pass 4 step 4). */
@@ -415,6 +417,7 @@ export class Game {
       boats: (chosen) => boatCards(this.sim, chosen),
       berths: () => this.sim.berths,
       offers: () => this.sim.boatOffers.map((b) => b.id),
+      goal: () => seasonLine(this.sim),
       onOffer: (accept) => {
         if (accept && this.sim.acceptOffer()) this.hud.toast('Investor on board: coins added', 'good');
         else this.sim.declineOffer();
@@ -428,8 +431,16 @@ export class Game {
         this.panel.showBuilding(b.id);
       },
     });
+    this.season = new SeasonView(hudRoot, {
+      sim: () => this.sim,
+      onChoose: (id) => this.beginSeason(id),
+      onStop: () => {
+        this.save();
+        this.newGame.show(true);
+      },
+    });
     if (this.sim.night) this.showReport(this.sim.night);
-    this.goals = new GoalsView(hudRoot, (open) => this.hud.setGoalsOpen(open));
+    this.goals = new GoalsView(hudRoot, () => seasonPanel(this.sim), (open) => this.hud.setGoalsOpen(open));
     this.newGame = new HomeScreen(
       hudRoot,
       this.profile,
@@ -439,7 +450,7 @@ export class Game {
         onBuy: (id) => this.buyResearch(id),
         onChallenge: () => this.challenge.show(),
       },
-      () => ({ name: this.sim.campaign?.def.name ?? 'Sandbox', when: monthYear(this.world.day) }),
+      () => ({ name: this.sim.campaign?.def.name ?? 'Sandbox', when: this.sim.seasonOver ? 'a new season is waiting' : monthYear(this.world.day) }),
     );
     this.challenge = new CheckInChallenge(hudRoot, this.sfx, () => this.stage.requestRender());
     this.coach = new Coach(hudRoot, {
@@ -519,7 +530,7 @@ export class Game {
       this.hud.toast("Can't save on this device (storage full or private mode): progress will be lost on reload", 'info');
     };
     this.certificate = document.createElement('div');
-    this.certificate.className = 'report-backdrop';
+    this.certificate.className = 'report-backdrop certificate';
     this.certificate.hidden = true;
     this.certificate.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -621,6 +632,7 @@ export class Game {
     this.refreshSky();
     this.hud.setRating(this.sim.rating);
     this.goals.update(performance.now());
+    this.hud.setSeason(seasonChip(this.sim));
     this.refreshResearch();
     const queue = this.sim.queue;
     this.hud.setQueue(queue);
@@ -762,7 +774,7 @@ export class Game {
       edited: this.designer.open && this.designer.edited,
       editor: this.designer.open || this.interior.open,
       hasResearch: this.sim.progression,
-      hasGoals: !!this.sim.campaign,
+      hasGoals: true,
     };
   }
 
@@ -804,6 +816,12 @@ export class Game {
       case 'heart':
         this.sfx.play('coin');
         return this.hud.toast(`♥ ${GUEST_TYPES[e.guestType].name} went home happy: you have ${e.have}`, 'good');
+      case 'seasonGoal': {
+        this.profile.awardSeason(e.xp);
+        this.saveProfile();
+        this.sfx.play('fanfare');
+        return this.hud.celebrate(e.stars === 1 ? `${e.goal.icon} Season goal reached!` : '★★ Second star!', `${e.goal.name} · +${e.xp} XP`, true);
+      }
       case 'promiseKept': {
         const b = boatDef(e.boat)!;
         return this.hud.celebrate(`${b.icon} ${b.name}: promise kept!`, `+${e.coins} coins and ${THANKS} hearts`, true);
@@ -892,7 +910,18 @@ export class Game {
   private showReport(r: NightReport): void {
     const s = this.sim.weather(this.world.day + 1).sky;
     this.report.forecast = [this.sim.festival(this.world.day + 1) ? '🎪 Festival' : '', s === 'sun' ? '' : `${SKY_ICONS[s]} ${SKY_NAMES[s]}`].filter(Boolean).join(' · ');
+    // A season ends (or there is none yet): the review and the next goal come first.
+    if (!this.sim.season.goal || this.sim.seasonOver) return this.season.show();
     this.report.show(r);
+  }
+
+  /** The goal is chosen: on to the month's report, or into a new resort. */
+  private beginSeason(id: string): void {
+    this.sim.chooseGoal(id);
+    this.sfx.play('chime');
+    this.save();
+    if (this.sim.night) return this.showReport(this.sim.night);
+    this.setSpeed(1);
   }
 
   private refreshSky(): void {
@@ -1711,13 +1740,18 @@ export class Game {
     this.refreshResearch(true);
     this.refreshRatings();
     this.report.hide();
+    this.season.hide();
     this.certificate.hidden = true;
     this.history.clear();
     this.setTool({ type: 'none' });
     this.onWorldChange();
     this.setSpeed(1);
+    const guided = 'scenario' in choice && choice.tutorial;
+    if (guided) this.sim.firstSeason();
     this.save();
-    if ('scenario' in choice && choice.tutorial) return this.coach.start();
+    if (guided) return this.coach.start();
+    this.setSpeed(0);
+    this.season.show();
     this.hud.toast(scenario ? `${scenario.name}: ${scenario.twist ? `${TWISTS[scenario.twist].icon} ${TWISTS[scenario.twist].text.toLowerCase()}` : scenario.prebuilt ? 'the old resort needs work' : 'build rooms and paths before the first ferry'}` : 'Sandbox: everything is unlocked', 'info');
   }
 
@@ -1725,7 +1759,6 @@ export class Game {
   private attachCampaign(): void {
     const c = this.sim.campaign;
     this.goals.setCampaign(c);
-    this.hud.setGoalsAvailable(!!c);
     if (!c) return;
     c.on((e) => {
       switch (e.type) {
@@ -2190,7 +2223,8 @@ export class Game {
         if (/^[1-9]$/.test(e.key)) this.eventCard.pick(Number(e.key) - 1);
         return;
       }
-      if (e.key === 'Enter' && this.report.open) return this.startDay();
+      if (this.season.open) return e.key === 'Enter' ? this.season.confirm() : undefined;
+      if (e.key === 'Enter' && this.report.open) return this.report.confirm();
       if (e.key === ' ') {
         e.preventDefault();
         return this.setSpeed(this.speed === 0 ? 1 : 0);
@@ -2416,7 +2450,7 @@ export class Game {
     if (this.newGame.open) return void this.newGame.cancel();
     if (!this.certificate.hidden) return void (this.certificate.hidden = true);
     if (this.coach.closeList()) return;
-    if (this.report.open) return;
+    if (this.report.open || this.season.open) return;
     if (this.hud.closePopover()) return;
     if (this.goals.isOpen) return this.goals.toggle(false);
     if (this.panel.open) return this.panel.close();

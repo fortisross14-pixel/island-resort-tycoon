@@ -13,7 +13,7 @@ const where = (w: BoatWish) => (w.kind === 'near' ? NEAR[w.wish]! : w.kind === '
 const count = (t: GuestType, n: number) => `${n} ${(n === 1 ? GUEST_TYPES[t].name : PLURAL[t]).replace(/^(?!VIP)./, (c) => c.toLowerCase())}`;
 export const wishText = (w: BoatWish) => `${w.need} ${where(w)}`;
 
-const costHtml = (b: BoatDef, sim: Sim) => {
+export const costHtml = (b: BoatDef, sim: Sim) => {
   const cost = Object.entries(b.cost) as Array<[GuestType, number]>;
   if (!cost.length) return '<span class="bt-cost free">Free</span>';
   return cost
@@ -26,6 +26,7 @@ const costHtml = (b: BoatDef, sim: Sim) => {
 
 /** The three boats to choose from, for the monthly report. */
 export function boatCards(sim: Sim, chosen: string[]): string {
+  const goal = sim.season.stars === 2 ? undefined : sim.season.goal?.boat;
   const berths = sim.berths;
   const cards = sim.boatOffers
     .map((b) => {
@@ -33,6 +34,7 @@ export function boatCards(sim: Sim, chosen: string[]): string {
       const ok = canPay(b.cost, sim.harbour.hearts);
       return `<button class="bt ${on ? 'on' : ''}" data-boat="${b.id}" aria-pressed="${on}" ${ok ? '' : 'disabled'}>
         <span class="bt-icon" aria-hidden="true">${b.icon}</span><b>${b.name}</b>
+        ${b.id === goal ? '<span class="sn-tag">Your goal</span>' : ''}
         <span class="bt-who">${b.guests.map(([t, n]) => count(t, n)).join(' and ')}</span>
         ${costHtml(b, sim)}
         ${b.wish ? `<span class="bt-wish"><b>They ask:</b> ${wishText(b.wish)}<small>${coin}${b.coins} and ${THANKS} ♥ if you do</small></span>` : '<span class="bt-wish">No special wishes</span>'}

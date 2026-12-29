@@ -12,6 +12,8 @@ export interface ReportHandlers {
   boats(chosen: string[]): string;
   berths(): number;
   offers(): string[];
+  /** How the season's goal is going, one line. */
+  goal(): string;
   /** Tapped a review: show where it happened. */
   onReview(review: Review): void;
   /** Answer the investor's rescue offer. */
@@ -64,7 +66,7 @@ export class NightReportView {
     root.appendChild(this.pill);
     this.el.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
-      if (t.closest('[data-start]')) return this.h.onStartDay(this.chosen);
+      if (t.closest('[data-start]')) return this.confirm();
       const boat = t.closest<HTMLElement>('[data-boat]');
       if (boat) return this.pickBoat(boat.dataset.boat!);
       if (t.closest('[data-accept]')) return this.h.onOffer(true);
@@ -82,6 +84,11 @@ export class NightReportView {
 
   get open(): boolean {
     return this.report !== null;
+  }
+
+  /** Start the next month with the boats chosen (the button, or Enter). */
+  confirm(): void {
+    this.h.onStartDay(this.chosen);
   }
 
   /** Tap to choose, tap again to leave it. With one berth, another choice takes its place. */
@@ -120,6 +127,7 @@ export class NightReportView {
           <h2 class="${r.profit < 0 ? 'neg' : ''}">${coin}${money(r.profit)}</h2>
           <p>${r.profit >= 0 ? 'Profit this month' : 'Loss this month'}</p>
         </header>
+        ${this.h.goal()}
         <div class="boats" data-boats></div>
         <div class="cols">
           <div>

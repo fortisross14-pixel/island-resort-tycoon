@@ -100,6 +100,11 @@ export class Profile {
     return { xp, first, gift };
   }
 
+  /** A season's goal, or its second star (Pass 19). */
+  awardSeason(xp: number): void {
+    this.addXp(xp);
+  }
+
   /** A mission ran its course: a little experience for the final rating. */
   finishMission(mission: string, rating: number): number {
     this.finished[mission] = (this.finished[mission] ?? 0) + 1;

@@ -386,6 +386,7 @@ export class Hud {
         <div class="chip glass" title="Coins">${UI.coin}<b data-coins>0</b></div>
         <button class="chip glass" data-ratings aria-expanded="false" title="Resort ratings">${UI.star}<b data-rating>2.5</b></button>
         <button class="chip glass round sky" data-sky aria-label="Weather">☀️</button>
+        <button class="chip glass season-chip" data-season aria-label="Your season goal" hidden></button>
         <div class="chip glass clock" title="Year and date">
           <span class="day" data-day>D1</span><b data-time>07:00</b>
           <button class="speed" data-speedcycle aria-label="Game speed">1×</button>
@@ -498,6 +499,7 @@ export class Hud {
     this.chipEl = q('[data-chip]');
     this.infoPop = q('[data-infopop]');
     this.menuPop = q('[data-menupop]');
+    q('[data-season]').addEventListener('click', () => h.onGoals());
     this.dockBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-dock]')];
 
     for (const b of this.dockBtns)
@@ -809,11 +811,6 @@ export class Hud {
     b.classList.add('show');
   }
 
-  setGoalsAvailable(on: boolean): void {
-    this.root.querySelector<HTMLElement>('[data-goals]')!.hidden = !on;
-    this.root.querySelector('.dock')!.classList.toggle('five', !on);
-  }
-
   setGoalsOpen(on: boolean): void {
     this.root.querySelector('[data-goals]')!.classList.toggle('on', on);
   }
@@ -944,6 +941,16 @@ export class Hud {
 
   private stayKey = '';
   private wayKey = '';
+
+  private seasonKey = '';
+  /** The season's goal in the top bar (Pass 19); empty while there is none. */
+  setSeason(html: string): void {
+    if (html === this.seasonKey) return;
+    this.seasonKey = html;
+    const b = this.root.querySelector<HTMLElement>('[data-season]')!;
+    b.innerHTML = html;
+    b.hidden = !html;
+  }
 
   /** What's on its way, and the hearts you have (Pass 18). */
   setWay(html: string): void {

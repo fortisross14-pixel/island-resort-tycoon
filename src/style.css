@@ -693,7 +693,6 @@ button:disabled { cursor: default; opacity: 0.4; }
 .floor-actions button.urgent span { color: #fff; }
 
 /* ---------- goals ---------- */
-.goals-pill { display: none !important; }
 .goals-panel {
   position: absolute;
   right: max(var(--gutter), env(safe-area-inset-right));
@@ -1518,3 +1517,54 @@ button.mod:not([aria-disabled]):hover { border-color: var(--coral); background: 
   .bts { grid-template-columns: 1fr; }
   .bt { min-height: 0; }
 }
+
+/* ---------- seasons (Pass 19) ---------- */
+.season-chip { position: relative; overflow: hidden; font-size: 15px; min-width: 0; }
+.season-chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+.season-chip b { white-space: nowrap; color: var(--lagoon); }
+.season-chip i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--coral); transition: width 0.3s; }
+.top .clock { margin-left: auto; }
+.report.season { width: min(760px, 100%); }
+.report.season h1 { font-family: var(--display); font-size: 28px; margin: 4px 0; color: var(--ink); }
+.report.season header p { font-size: 15.5px; }
+.sn-badge { font-size: 46px; line-height: 1.1; margin-top: 4px; }
+.sn-badge .sn-stars { display: block; font-size: 32px; }
+.sn-stars i { font-style: normal; color: rgba(16, 50, 59, 0.2); }
+.sn-stars i.on { color: #e8a013; display: inline-block; animation: sn-pop 0.4s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.sn-stars i.on + i.on { animation-delay: 0.18s; }
+.sn-panel .sn-stars i.on { animation: none; }
+@keyframes sn-pop { from { transform: scale(0.2); opacity: 0; } }
+.sn-xp { color: var(--good); }
+.sn-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+.sn-tiles div { padding: 8px 6px; border-radius: 14px; background: rgba(255, 255, 255, 0.85); text-align: center; }
+.sn-tiles b { display: block; font-family: var(--display); font-size: 19px; white-space: nowrap; }
+.sn-tiles span:not(.coin-icon) { font-size: 13px; color: var(--ink-2); }
+.sn-tiles .coin-icon { width: 17px; height: 17px; vertical-align: -2px; margin-right: 4px; }
+.report .sn-line { text-align: center; font-size: 15px; }
+.sn-past { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 12px; font-size: 14px; }
+.sn-past span:first-child { color: var(--ink-2); }
+.report .sn-next { font-family: var(--display); font-size: 19px; text-transform: none; letter-spacing: 0; color: var(--ink); text-align: center; margin: 14px 0 8px; }
+.season .bt { padding-top: 12px; }
+.sn-tag { padding: 2px 10px; border-radius: 11px; background: #dff0f0; color: var(--lagoon); font-size: 12.5px; font-weight: 800; }
+.season .go-on { display: flex; justify-content: center; align-items: center; gap: 12px; }
+.season .go-on .start { margin: 0; min-width: 210px; }
+.season .go-on .start:disabled { background: #cfd9db; color: var(--ink-2); opacity: 1; box-shadow: none; }
+.later { min-height: 52px; padding: 0 22px; border-radius: 26px; background: #fff; border: 2px solid rgba(16, 50, 59, 0.18); font-family: var(--display); font-size: 16px; font-weight: 700; }
+.later small { display: block; font-family: var(--body); font-size: 12.5px; color: var(--ink-2); }
+.sn-panel { padding: 10px 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.8); margin: 8px 0; }
+.sn-panel h4 { margin: 0; }
+.sn-panel p { margin: 4px 0; font-size: 14.5px; }
+.sn-name { font-family: var(--display); font-size: 16px; }
+.sn-bar { height: 10px; border-radius: 5px; background: rgba(16, 50, 59, 0.12); overflow: hidden; }
+.sn-bar i { display: block; height: 100%; border-radius: 5px; background: var(--coral); }
+.sn-at { font-weight: 800; }
+@media (max-width: 1000px) { .season-chip .nm { display: none; } }
+@media (max-width: 560px) {
+  .sn-tiles { grid-template-columns: 1fr 1fr; }
+  .season-chip { position: absolute; left: 0; top: 56px; height: 40px; }
+  .season .go-on { gap: 8px; }
+  .season .go-on .start { min-width: 0; flex: 1; padding: 0 10px; font-size: 16px; }
+  .later { padding: 0 12px; font-size: 14px; }
+}
+/* A medal won the same night is seen before the season's review. */
+.report-backdrop.certificate { z-index: 61; }

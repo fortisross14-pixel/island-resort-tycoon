@@ -97,18 +97,24 @@ export function freshHarbour(month: number, seed: number): Harbour {
   return { ferryMonth: Math.max(FERRY_MONTH, month), hearts: {}, trips: [], booked: [], offers: [], offersFor: 0, dice: seed };
 }
 
+/** Word of the resort has reached this boat's guests. */
+export const boatKnown = (b: BoatDef, stars: number, has: (k: BuildingKind) => boolean): boolean => stars >= (b.minStars ?? 0) && (!b.needs || has(b.needs));
+
 /**
  * The free boat and two others. One of the two can be paid for if any can, so there's a choice to
  * make; the other may be something to save up for.
  */
-export function drawOffers(h: Harbour, stars: number, has: (k: BuildingKind) => boolean, roll: () => number): string[] {
-  const known = BOATS.filter((b) => Object.keys(b.cost).length && stars >= (b.minStars ?? 0) && (!b.needs || has(b.needs)));
+export function drawOffers(h: Harbour, stars: number, has: (k: BuildingKind) => boolean, roll: () => number, wanted?: string): string[] {
+  const known = BOATS.filter((b) => Object.keys(b.cost).length && boatKnown(b, stars, has));
   const fresh = known.filter((b) => !h.offers.includes(b.id));
   const take = (from: BoatDef[]) => from[Math.floor(roll() * from.length)];
   const first = take(known.filter((b) => canPay(b.cost, h.hearts))) ?? take(fresh.length ? fresh : known);
   const rest = (list: BoatDef[]) => list.filter((b) => b !== first);
   const second = take(rest(fresh)) ?? take(rest(known));
-  return [BOATS[0], first, second].filter(Boolean).map((b) => b.id);
+  const ids = [BOATS[0], first, second].filter(Boolean).map((b) => b.id);
+  // The boat your season is about always asks to come (Pass 19).
+  if (wanted && !ids.includes(wanted)) ids.splice(Math.min(2, ids.length), 1, wanted);
+  return ids;
 }
 
 // ---------- neighbours ----------

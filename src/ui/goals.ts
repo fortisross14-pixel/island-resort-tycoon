@@ -4,26 +4,20 @@ import { duration, monthYear } from '../sim/calendar';
 import { MEDALS, MEDAL_NAMES, SCENARIOS, type Campaign, type MedalTier, STAR_METRICS } from '../sim/scenario';
 
 const MEDAL_ICON: Record<MedalTier, string> = { bronze: '🥉', silver: '🥈', gold: '🥇' };
-const coin = '<span class="coin-icon"></span>';
 
 function fmt(n: number, metric: string): string {
   return (STAR_METRICS as string[]).includes(metric) ? n.toFixed(1) : Math.round(n).toLocaleString('en-US');
 }
 
-/** A pill under the top bar with the scenario's progress; tap it for the full list. */
+/** The Goals panel: the season's goal, and the mission's medals. */
 export class GoalsView {
-  private pill: HTMLButtonElement;
   private panel: HTMLElement;
   private campaign: Campaign | null = null;
   private last = 0;
   private openPanel = false;
 
-  constructor(root: HTMLElement, private onOpenChange: (open: boolean) => void = () => {}) {
-    this.pill = document.createElement('button');
-    this.pill.className = 'goals-pill';
-    this.pill.hidden = true;
-    this.pill.addEventListener('click', () => this.toggle());
-    root.appendChild(this.pill);
+  /** `season`: the goal of these three months, for missions and free play alike (Pass 19). */
+  constructor(root: HTMLElement, private season: () => string, private onOpenChange: (open: boolean) => void = () => {}) {
     this.panel = document.createElement('aside');
     this.panel.className = 'goals-panel';
     this.panel.hidden = true;
@@ -35,14 +29,12 @@ export class GoalsView {
 
   setCampaign(c: Campaign | null): void {
     this.campaign = c;
-    this.pill.hidden = !c;
-    if (!c) this.toggle(false);
     this.render();
   }
 
   toggle(open = !this.openPanel): void {
     const was = this.openPanel;
-    this.openPanel = open && !!this.campaign;
+    this.openPanel = open;
     this.panel.hidden = !this.openPanel;
     this.render();
     if (was !== this.openPanel) this.onOpenChange(this.openPanel);
@@ -60,16 +52,16 @@ export class GoalsView {
   private render(): void {
     this.last = performance.now();
     const c = this.campaign;
-    if (!c) return;
-    const best = c.bestMedal;
+    if (!c) {
+      const free = `<header><b>Free play</b><button class="x" aria-label="Close">✕</button></header>${this.season()}`;
+      if (this.openPanel && this.panel.innerHTML !== free) this.panel.innerHTML = free;
+      return;
+    }
     const status = c.state.finished
       ? c.state.finished === 'none'
         ? 'Scenario over'
         : `${MEDAL_NAMES[c.state.finished]} medal`
       : `${duration(c.daysLeft)} left`;
-    const done = c.state.objectives.filter((o) => o.done).length;
-    const pill = `<span class="medal">${best ? MEDAL_ICON[best] : '🎯'}</span><b>${c.def.name}</b><span>${status}</span><span class="obj">${done}/${c.state.objectives.length} goals this month</span>`;
-    if (this.pill.innerHTML !== pill) this.pill.innerHTML = pill;
     if (!this.openPanel) return;
 
     const tiers = MEDALS.map((t) => {
@@ -83,17 +75,10 @@ export class GoalsView {
         .join('');
       return `<section class="tier ${won !== undefined ? 'won' : ''}"><h4>${MEDAL_ICON[t]} ${MEDAL_NAMES[t]}${won !== undefined ? ` <small>won in ${monthYear(won)}</small>` : ''}</h4><ul>${goals}</ul></section>`;
     }).join('');
-    const objectives = c.state.objectives
-      .map((o) => {
-        const pct = Math.round((o.progress / o.target) * 100);
-        const reward = o.reward.coins ? `${coin}${o.reward.coins}` : `+${o.reward.research} research`;
-        return `<li class="${o.done ? 'ok' : ''}"><span>${o.done ? '✓ ' : ''}${o.label}</span><small>${reward}</small><b class="bar"><i style="width:${pct}%"></i></b></li>`;
-      })
-      .join('');
     const html = `<header><b>${c.def.name}</b><button class="x" aria-label="Close">✕</button></header>
       <p class="muted">${status} · month ${Math.min(c.def.days, c.def.days - c.daysLeft + 1)} of ${c.def.days}</p>
-      ${tiers}
-      <h4>This month’s goals</h4><ul class="objectives">${objectives}</ul>`;
+      ${this.season()}
+      ${tiers}`;
     if (this.panel.innerHTML !== html) this.panel.innerHTML = html;
   }
 }

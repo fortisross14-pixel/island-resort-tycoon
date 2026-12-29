@@ -68,6 +68,7 @@ import {
 } from './activities';
 import { Campaign, type CampaignState, scenarioDef } from './scenario';
 import { Rng } from './rng';
+import { FIRST_GOAL, MORE_XP, drawGoals, freshSeason, freshTally, goalProgress, groupAround, lastMonth, type Season, type SeasonGoal } from './season';
 import { eventById, ISLAND_EVENTS, type IslandEvent, type Outcome } from './islandEvents';
 import { MODULES, hasModule } from './modules';
 import { spotOf, type Spot } from './spots';
@@ -518,6 +519,8 @@ export interface SimSnapshot {
   living?: LivingState;
   /** Hearts and boats (Pass 18). Resorts from before start with none, and keep their ferry. */
   harbour?: Harbour;
+  /** The season and its goal (Pass 19). */
+  season?: Season;
 }
 
 export interface LivingState {
@@ -545,6 +548,7 @@ export type SimEvent =
   | { type: 'ferryLeft' }
   | { type: 'gaveUp'; guestId: number }
   | { type: 'checkedIn'; guestId: number; roomId: number; score: number; auto: boolean }
+  | { type: 'seasonGoal'; goal: SeasonGoal; stars: 1 | 2; xp: number }
   | { type: 'purchase'; guestId: number; buildingId: number; amount: number }
   | { type: 'roomPaid'; guestId: number; buildingId: number; amount: number }
   | { type: 'review'; review: Review }
@@ -635,6 +639,7 @@ export class Sim {
   /** Hearts, boats and neighbours (Pass 18), as in the real game. */
   hosting = false;
   harbour: Harbour = freshHarbour(1, 77);
+  season: Season = freshSeason(1, 78);
   /** Front Desk behaviour: place arrivals automatically (scores AUTO_PENALTY lower). */
   autoCheckIn = false;
   /** Pass 8: the most guests (people) on the island at once, and the automation switches. */
@@ -710,6 +715,9 @@ export class Sim {
   /** Give this resort its own weather and events. */
   startLife(seed: number): void {
     this.life = freshLiving(seed | 0);
+    // Every new resort draws its own boats and goals.
+    this.harbour.dice = (seed ^ 0x51ab) | 0;
+    this.season.dice = (seed ^ 0x5ea5) | 0;
     this.spell = null;
     this.lastSky = 'sun';
   }
@@ -1432,9 +1440,11 @@ export class Sim {
       this.offer = { cash: 8000 + 2000 * this.world.plotsBought, share: 0.15, days: 20 };
     report.offer = this.offer;
     this.campaign?.onNight(report);
-    this.emit({ type: 'night', report });
+    if (this.hosting) this.seasonNight(report);
+    // Set first, so whoever hears about it (and saves) sees the month as over.
     if (this.pauseAtNight) this.night = report;
-    else this.startDay();
+    this.emit({ type: 'night', report });
+    if (!this.pauseAtNight) this.startDay();
   }
 
   /** A month of use: everything wears a little, busy places more, good maintenance less. */
@@ -1503,6 +1513,8 @@ export class Sim {
 
   /** Close the night report and start the next morning. */
   startDay(): void {
+    // Nobody chose a new goal: the old season still ends.
+    if (this.season.goal && this.day >= lastMonth(this.season)) this.closeSeason();
     this.night = null;
     const yesterday = this.today;
     this.world.day++;
@@ -2046,11 +2058,25 @@ export class Sim {
    * from backpackers towards couples.
    */
   private pickGuestType(): GuestType {
+    const weights = this.guestMix();
+    let r = this.rng.next() * weights.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < weights.length; i++) if ((r -= weights[i]) <= 0) return GUEST_TYPE_KEYS[i];
+    return 'backpacker';
+  }
+
+  /** About how many parties of a kind the ferry brings in a month. */
+  expected(type: GuestType): number {
+    const weights = this.guestMix();
+    const all = weights.reduce((a, b) => a + b, 0);
+    return (Math.min(this.demand, this.welcomeCapacity) * weights[GUEST_TYPE_KEYS.indexOf(type)]) / (all || 1);
+  }
+
+  private guestMix(): number[] {
     const stars = this.rating;
     const share = coupleShare(stars);
     const bias = this.campaign?.def.guestBias ?? {};
     const helipad = this.world.buildings.some((b) => b.kind === 'helipad' && this.world.hasPath(b));
-    const weights = GUEST_TYPE_KEYS.map((t) => {
+    return GUEST_TYPE_KEYS.map((t) => {
       const d = GUEST_TYPES[t];
       if (stars < d.minStars) return 0;
       if (d.needs && !this.world.buildings.some((b) => b.kind === d.needs && this.world.hasPath(b))) return 0;
@@ -2059,9 +2085,6 @@ export class Sim {
       if (t === 'vip' && helipad) wgt *= 3;
       return wgt * (bias[t] ?? 1);
     });
-    let r = this.rng.next() * weights.reduce((a, b) => a + b, 0);
-    for (let i = 0; i < weights.length; i++) if ((r -= weights[i]) <= 0) return GUEST_TYPE_KEYS[i];
-    return 'backpacker';
   }
 
   private dailySpend(g: Guest): number {
@@ -2346,6 +2369,7 @@ export class Sim {
           : def.need === 'hunger'
             ? `Eating at the ${name}.`
             : `Having fun at the ${name}.`;
+    if (price > 0 && this.hosting) this.tallySale(b.kind);
     if (price > 0) this.emit({ type: 'purchase', guestId: g.id, buildingId: b.id, amount: price });
   }
 
@@ -2434,7 +2458,14 @@ export class Sim {
     g.wp = 0;
     this.today.housed++;
     if (!auto && score >= HEART_MATCH) g.byHand = true;
-    if (this.hosting) this.settleIn(g, room);
+    if (this.hosting) {
+      this.settleIn(g, room);
+      const t = this.season.tally;
+      t.hosted++;
+      if (g.byHand) t.great++;
+      if (this.season.goal?.guest === g.type) t.street[g.type] = Math.max(t.street[g.type] ?? 0, groupAround(this, g));
+      this.checkSeason();
+    }
     this.emit({ type: 'checkedIn', guestId: g.id, roomId: room.id, score, auto });
     return { ok: true, score };
   }
@@ -2475,6 +2506,14 @@ export class Sim {
     return notes;
   }
 
+  /** Would this room give a party from a special boat what the boat asked for? */
+  pleases(g: Guest, room: Building, score = this.match(g, room).score): boolean {
+    const w = boatDef(g.boat)?.wish;
+    if (!w) return false;
+    if (w.kind === 'near') return wishMet(this.paths, this.world, room, w.wish);
+    return w.kind === 'great' ? score >= HEART_MATCH : this.neighboursOf(room, g.id).some((o) => o.boat === g.boat);
+  }
+
   /** Someone moves in: the neighbours notice, and the boat they came on may get its wish. */
   private settleIn(g: Guest, room: Building): void {
     const around = this.neighboursOf(room, g.id);
@@ -2488,13 +2527,13 @@ export class Sim {
     const def = boatDef(g.boat);
     if (!trip || !def?.wish) return;
     const w = def.wish;
-    const mates = around.filter((o) => o.boat === g.boat);
-    if (w.kind === 'near' ? wishMet(this.paths, this.world, room, w.wish) : w.kind === 'great' ? g.roomScore >= HEART_MATCH : mates.length > 0) g.kept = true;
-    if (w.kind === 'together') for (const o of mates) o.kept = true;
+    if (this.pleases(g, room, g.roomScore)) g.kept = true;
+    if (w.kind === 'together') for (const o of around) if (o.boat === g.boat) o.kept = true;
     trip.kept = this.guests.filter((o) => o.boat === g.boat && o.kept).length;
     if (trip.kept >= w.need && !trip.paid) {
       trip.paid = true;
       this.world.earn(def.coins ?? 0);
+      this.season.tally.kept.push(def.id);
       this.addHearts(def.guests[0][0], THANKS);
       this.today.thanks = (this.today.thanks ?? 0) + (def.coins ?? 0);
       this.emit({ type: 'promiseKept', boat: def.id, coins: def.coins ?? 0 });
@@ -2502,7 +2541,88 @@ export class Sim {
   }
 
   private addHearts(type: GuestType, n: number): number {
-    return (this.harbour.hearts[type] = Math.min(HEARTS_MAX, (this.harbour.hearts[type] ?? 0) + n));
+    const t = this.season.tally;
+    t.hearts[type] = (t.hearts[type] ?? 0) + n;
+    const have = (this.harbour.hearts[type] = Math.min(HEARTS_MAX, (this.harbour.hearts[type] ?? 0) + n));
+    this.checkSeason();
+    return have;
+  }
+
+  // ---------- seasons (Pass 19) ----------
+
+  /** The goal's last month is over: time for the review. */
+  get seasonOver(): boolean {
+    return !!this.season.goal && this.day >= lastMonth(this.season) && !!this.night;
+  }
+
+  /** The goals to choose from. They stay the same until one is chosen. */
+  get seasonOffers(): SeasonGoal[] {
+    const s = this.season;
+    if (s.offersOn !== this.day) {
+      s.offers = drawGoals(this, s);
+      s.offersOn = this.day;
+    }
+    return s.offers;
+  }
+
+  /** Begin a season with one of the goals on offer; at the end of a month it starts with the next. */
+  chooseGoal(id: string): Result {
+    const goal = this.seasonOffers.find((g) => g.id === id);
+    if (!goal) return { ok: false, reason: 'That goal isn’t on offer' };
+    if (this.season.goal && !this.seasonOver) return { ok: false, reason: 'This season isn’t over yet' };
+    this.beginSeason(goal, this.night ? this.day + 1 : this.day);
+    return { ok: true };
+  }
+
+  /** The easy goal a new player starts with, unasked. */
+  firstSeason(): void {
+    this.beginSeason({ ...FIRST_GOAL }, this.day);
+  }
+
+  private beginSeason(goal: SeasonGoal, start: number): void {
+    this.closeSeason();
+    const s = this.season;
+    Object.assign(s, { goal, start, stars: 0, tally: freshTally(this.rating), offers: [], offersOn: 0 });
+    // The boat it's about should be there to choose tonight.
+    if (!this.harbour.booked.length) this.harbour.offersFor = 0;
+  }
+
+  /** Into the record, with the stars it won. */
+  private closeSeason(): void {
+    const s = this.season;
+    if (!s.goal) return;
+    s.past.push({ number: s.number, start: s.start, icon: s.goal.icon, name: s.goal.name, stars: s.stars });
+    if (s.past.length > 40) s.past.shift();
+    s.number++;
+    s.goal = null;
+  }
+
+  private tallySale(kind: BuildingKind): void {
+    const t = this.season.tally;
+    t.sold[kind] = (t.sold[kind] ?? 0) + 1;
+    if (this.season.goal?.building === kind) this.checkSeason();
+  }
+
+  private seasonNight(r: NightReport): void {
+    const t = this.season.tally;
+    t.profit += r.profit;
+    if (r.stats.arrived > 0 && r.stats.turnedAway === 0) t.patient++;
+    this.checkSeason();
+  }
+
+  /** Reached the goal, or its second star? Told once each. */
+  private checkSeason(): void {
+    const s = this.season;
+    if (!s.goal || s.stars === 2 || this.day < s.start || this.day > lastMonth(s)) return;
+    const at = goalProgress(s, this);
+    if (s.stars === 0 && at >= s.goal.target) this.starSeason(1, s.goal.xp);
+    if (s.stars === 1 && at >= s.goal.more) this.starSeason(2, MORE_XP);
+  }
+
+  private starSeason(stars: 1 | 2, xp: number): void {
+    this.season.stars = stars;
+    if (!this.sharedResearch) this.addResearch(xp);
+    this.emit({ type: 'seasonGoal', goal: this.season.goal!, stars, xp });
   }
 
   /** Special boats you can have come in a month. */
@@ -2510,12 +2630,18 @@ export class Sim {
     return berthsAt(this.welcomeCenter?.level ?? 1);
   }
 
+  /** The boat the season is about, until it has been pleased. */
+  private get wantedBoat(): string | undefined {
+    const s = this.season;
+    return s.goal?.boat && !s.tally.kept.includes(s.goal.boat) && this.day < lastMonth(s) ? s.goal.boat : undefined;
+  }
+
   /** The three boats on offer for next month. They stay the same until the month is over. */
   get boatOffers(): BoatDef[] {
     const h = this.harbour;
     if (h.offersFor !== this.day + 1) {
       const rng = new Rng(h.dice);
-      h.offers = drawOffers(h, this.rating, (k) => this.world.buildings.some((b) => b.kind === k), () => rng.next());
+      h.offers = drawOffers(h, this.rating, (k) => this.world.buildings.some((b) => b.kind === k), () => rng.next(), this.wantedBoat);
       h.dice = rng.state;
       h.offersFor = this.day + 1;
     }
@@ -2858,7 +2984,7 @@ export class Sim {
       guests: this.guests.filter((g) => g.state !== 'gone').map((g) => structuredClone(g)),
       today: { ...this.today },
       ...(this.living ? { living: structuredClone(this.life) } : {}),
-      ...(this.hosting ? { harbour: structuredClone(this.harbour) } : {}),
+      ...(this.hosting ? { harbour: structuredClone(this.harbour), season: structuredClone(this.season) } : {}),
     };
   }
 
@@ -2899,6 +3025,7 @@ export class Sim {
     this.guests = s.guests.map((g) => structuredClone(g));
     this.today = { ...s.today };
     this.harbour = s.harbour ? structuredClone(s.harbour) : freshHarbour(this.world.day, (s.rng ^ 0x51ab) | 0);
+    this.season = s.season ? structuredClone(s.season) : freshSeason(this.world.day, (s.rng ^ 0x5ea5) | 0);
     this.life = s.living ? structuredClone(s.living) : freshLiving((s.rng ^ 0x2f6b) | 0);
     this.spell = null;
     this.spots.clear();

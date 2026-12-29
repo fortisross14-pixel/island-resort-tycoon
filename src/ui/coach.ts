@@ -139,7 +139,7 @@ export const LESSONS: Lesson[] = [
       { text: 'Hire only when you need to', why: 'Wages are paid every month. More rooms need more maintenance.', next: true },
       { text: 'Open Research', why: 'Topics unlock new buildings and better rooms.', target: [dock('plan'), view('research')], done: (s) => s.tab === 'plan' && s.view === 'research', when: (s) => s.hasResearch },
       { text: 'Spend XP on a topic', why: 'Medals pay the most XP. Not enough yet? Come back later.', done: (s, from) => s.topics > from.topics, next: true, when: (s) => s.hasResearch },
-      { text: 'Check your goals', why: 'Reach them for medals, which open new islands.', target: [dock('goals')], done: (s) => s.goals, when: (s) => s.hasGoals },
+      { text: 'Check your goals', why: 'You pick one for each season of three months. Medals open new islands.', target: [dock('goals')], done: (s) => s.goals, when: (s) => s.hasGoals },
     ],
   },
   {

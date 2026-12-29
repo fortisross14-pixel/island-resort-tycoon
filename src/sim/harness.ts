@@ -1,6 +1,7 @@
 import { BUILDINGS, footprint, type BuildingKind, type Rotation } from './buildings';
 import { VENUES } from './needs';
-import { boatParties } from './boats';
+import { boatDef, boatParties, type BoatDef } from './boats';
+import { WISH_BUILDING, goalProgress } from './season';
 import { NODES } from './research';
 import { Sim, type NightReport } from './sim';
 import { WELCOME_LEVELS, World, type Tile } from './world';
@@ -99,17 +100,57 @@ export class Bot {
 
   /** Give everyone waiting their best free room by hand. */
   greet(): void {
+    const goal = this.sim.season.stars === 2 ? null : this.sim.season.goal;
     for (const g of this.sim.queue) {
-      const best = this.sim.bestRoom(g);
-      if (best) this.sim.checkIn(g.id, best.room.id);
+      // With the season's goal in mind, a room that helps it is worth more.
+      const together = boatDef(g.boat)?.wish?.kind === 'together';
+      const corner = goal?.kind === 'street' && goal.guest === g.type;
+      if (!goal || (!g.boat && !corner)) {
+        const best = this.sim.bestRoom(g);
+        if (best) this.sim.checkIn(g.id, best.room.id);
+        continue;
+      }
+      let top: { id: number; v: number } | null = null;
+      for (const room of this.w.buildings) {
+        if (!this.sim.isRoom(room) || !this.sim.hasVacancy(room)) continue;
+        const near = corner || together ? this.sim.neighboursOf(room).filter((o) => (corner ? o.type === g.type : o.boat === g.boat)).length : 0;
+        const v = this.sim.match(g, room).score + (this.sim.pleases(g, room) ? 40 : 0) + near * 8;
+        if (!top || v > top.v) top = { id: room.id, v };
+      }
+      if (top) this.sim.checkIn(g.id, top.id);
     }
   }
 
-  /** Book the biggest boats it has hearts and beds for. */
+  /** What a boat's guests want nearby gets built before they come. */
+  private prepare(kind: BuildingKind | undefined): void {
+    if (!kind || this.w.buildings.some((b) => b.kind === kind) || !this.affordable(kind)) return;
+    this.place(kind);
+  }
+
+  /** Seasons it has played, for the logs: which goal, how many stars, and how far it got. */
+  goals: string[] = [];
+
+  /** Take a goal when there's none, or the season is over: each sort in turn. */
+  chooseGoal(): void {
+    const sim = this.sim;
+    if (sim.season.goal && !sim.seasonOver) return;
+    const offers = sim.seasonOffers;
+    const g = offers[(sim.season.number + this.goals.length) % Math.max(1, offers.length)];
+    if (sim.season.goal) this.goals.push(`${sim.season.goal.id} ${sim.season.stars} ${goalProgress(sim.season, sim)}/${sim.season.goal.target}`);
+    if (g) sim.chooseGoal(g.id);
+  }
+
+  /** Book the season's boat if it can, or else the biggest it has hearts and beds for. */
   bookBoats(beds: number): number {
     let coming = 0;
-    for (const b of [...this.sim.boatOffers].sort((x, y) => boatParties(y) - boatParties(x)))
-      if (boatParties(b) + coming <= Math.max(4, beds * 0.8) && this.sim.bookBoat(b.id).ok) coming += boatParties(b);
+    const s = this.sim.season;
+    const goal = s.stars ? undefined : boatDef(s.goal?.boat);
+    if (goal && this.sim.bookBoat(goal.id).ok) coming += boatParties(goal);
+    // Saving up: nothing else that costs the same hearts.
+    const saving = (b: BoatDef) => !!goal && Object.keys(b.cost).some((t) => t in goal.cost);
+    const wanted = (b: BoatDef) => (s.goal?.guest && b.guests.some(([t]) => t === s.goal!.guest) ? 20 : 0);
+    for (const b of [...this.sim.boatOffers].sort((x, y) => boatParties(y) + wanted(y) - boatParties(x) - wanted(x)))
+      if (!saving(b) && boatParties(b) + coming <= Math.max(4, beds * 0.8) && this.sim.bookBoat(b.id).ok) coming += boatParties(b);
     return coming;
   }
 
@@ -121,6 +162,15 @@ export class Bot {
     for (const { node, status } of [...sim.researchNodes].sort((a, b) => a.node.cost + idle(a.node) - b.node.cost - idle(b.node)))
       if (status.state === 'available') sim.researchTopic(node.id);
     if (sim.offer) sim.acceptOffer();
+    if (sim.hosting) {
+      this.chooseGoal();
+      const open = sim.season.goal?.building;
+      this.prepare(open);
+      const w = boatDef(sim.season.goal?.boat)?.wish;
+      if (w?.kind === 'near') this.prepare(WISH_BUILDING[w.wish]);
+      // Better decoration: more of it, near the buildings.
+      if (sim.season.goal?.category === 'decor' || sim.season.goal?.kind === 'rating') for (let i = 0; i < 6 && this.w.money > this.reserve * 1.5; i++) this.addDecor(i);
+    }
 
     const rooms = this.w.buildings.filter((b) => sim.isRoom(b));
     const capacity = rooms.reduce((s, b) => s + sim.capacity(b), 0);

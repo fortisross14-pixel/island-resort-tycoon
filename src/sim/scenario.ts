@@ -802,7 +802,7 @@ export class Campaign {
     if (this.state.profits.length > 30) this.state.profits.shift();
     for (const o of this.state.objectives)
       if (!o.done && o.kind === 'noGiveUps' && report.stats.arrived > 0 && report.stats.turnedAway === 0) this.complete(o);
-    report.objectives = this.state.objectives.map((o) => ({ label: o.label, done: o.done }));
+    if (!this.sim.hosting) report.objectives = this.state.objectives.map((o) => ({ label: o.label, done: o.done }));
     this.checkMedals();
     // Past the last day: whatever medal you have is final.
     if (!this.state.finished && this.sim.day >= this.def.days) this.finish();
@@ -810,11 +810,14 @@ export class Campaign {
 
   /** Each morning: drop finished and expired objectives and draw new ones. */
   onMorning(): void {
+    if (this.sim.hosting) return void (this.state.objectives = []);
     this.state.objectives = this.state.objectives.filter((o) => !o.done && !o.today);
     this.refillObjectives();
   }
 
   private refillObjectives(): void {
+    // Since Pass 19 the season's own goal takes their place.
+    if (this.sim.hosting) return;
     const day = this.sim.day;
     const have = new Set(this.state.objectives.map((o) => o.kind + (o.building ?? '')));
     for (let tries = 0; this.state.objectives.length < ACTIVE_OBJECTIVES && tries < 30; tries++) {
