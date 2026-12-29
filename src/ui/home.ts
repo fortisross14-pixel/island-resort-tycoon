@@ -334,7 +334,7 @@ export class HomeScreen {
       ${gift ? `<p class="gift">🎁 First medal: <b>${gift.name}</b> research ${p.best(m.id) ? '✓' : 'for free'}</p>` : ''}
       ${
         st.open
-          ? `<label class="guide"><input type="checkbox" data-tutorial ${this.guide ? 'checked' : ''} /> Guide me through the first day</label>
+          ? `<label class="guide"><input type="checkbox" data-tutorial ${this.guide ? 'checked' : ''} /> Show me how to play</label>
              <button class="go" data-play-mission="${m.id}">Play</button>`
           : `<p class="lock">🔒 ${st.reason}</p>`
       }

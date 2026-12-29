@@ -76,6 +76,8 @@ export interface FinanceData {
 export interface HudHandlers {
   /** Another menu was opened: whatever was picked to build is put down. */
   onMenu(): void;
+  /** The list of lessons. */
+  onGuide(): void;
   onEditDesign(id: number): void;
   onStaffOffer(role: Role): void;
   onHire(role: Role, index: number): void;
@@ -398,6 +400,7 @@ export class Hud {
       <div class="menu-pop sky-pop glass" data-skypop hidden></div>
       <div class="menu-pop glass" data-menupop hidden>
         <button data-new>Islands &amp; research…</button>
+        <button data-lessons>Guide: learn to play…</button>
         <button data-sound aria-pressed="true">Sound <span>On</span></button>
         <button data-motion aria-pressed="false">Reduce motion <span>Off</span></button>
         <div class="version"><b>${buildName(BUILD)}</b><button data-update>Look for a newer version</button><p data-updatemsg role="status" aria-live="polite"></p></div>
@@ -556,6 +559,10 @@ export class Hud {
       this.toggleMenu(false);
       h.onNewIsland();
     });
+    q('[data-lessons]').addEventListener('click', () => {
+      this.toggleMenu(false);
+      h.onGuide();
+    });
     q('[data-sound]').addEventListener('click', () => h.onToggleSound());
     q('[data-motion]').addEventListener('click', () => h.onToggleMotion());
     q('[data-update]').addEventListener('click', async (e) => {
@@ -707,6 +714,14 @@ export class Hud {
     this.root.querySelector<HTMLElement>('[data-ratingspop]')!.hidden = !open;
     this.root.querySelector('[data-ratings]')!.setAttribute('aria-expanded', String(open));
     if (open) this.toggleMenu(false);
+  }
+
+  /** Popovers the guide waits for. */
+  get openPops(): { ratings: boolean; wants: boolean } {
+    return {
+      ratings: !this.root.querySelector<HTMLElement>('[data-ratingspop]')!.hidden,
+      wants: !this.infoPop.hidden && this.infoPop.classList.contains('wide'),
+    };
   }
 
   setSpeed(speed: Speed): void {

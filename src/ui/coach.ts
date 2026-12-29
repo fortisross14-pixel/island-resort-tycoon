@@ -1,117 +1,338 @@
 import { KEYS, store } from '../store';
 
 /**
- * The guided first day (Pass 3 onboarding): one short instruction at a time, ticked off by what
- * the player actually does, with the relevant dock button pulsing. Shown once per device for the
- * first scenario; Skip ends it, and it can be replayed from the menu.
+ * The guide: four short lessons that follow what the player actually does. Each step is one
+ * instruction and one line on why it matters, and the control it needs pulses, one tap at a time.
+ * The first lesson runs with a first game; each lesson offers the next, and all of them can be
+ * started from the menu in any resort. Skipping is always one tap.
  */
 export interface CoachState {
-  /** Footpath tiles laid since the guide started. */
-  newPaths: number;
+  paths: number;
   rooms: number;
   /** Main Buildings standing (0 or 1). */
   hotel: number;
   food: number;
-  playing: boolean;
-  arrived: boolean;
-  checkedIn: number;
+  fun: number;
+  decor: number;
+  /** Counted since the page opened. */
+  arrivals: number;
+  checkIns: number;
+  /** The month is over and its report is up. */
   night: boolean;
+  nights: number;
+  /** Topics researched. */
+  topics: number;
+  /** All room prices, to notice a change. */
+  prices: string;
+  /** Saves of room designs, new ones included. */
+  designs: number;
+  /** Rooms that still have an older version of their design. */
+  older: number;
+  /** What is on screen. */
+  tab: string;
+  view: string;
+  ratings: boolean;
+  wants: boolean;
+  goals: boolean;
+  roomPanel: boolean;
+  designer: boolean;
+  /** Changes not saved yet in the room designer. */
+  edited: boolean;
+  /** A full-screen editor is open, so the guide floats above it. */
+  editor: boolean;
+  /** This resort has research to do, and goals to reach. */
+  hasResearch: boolean;
+  hasGoals: boolean;
 }
 
-interface Step {
+export interface Step {
   text: string;
-  /** Dock button to pulse ('play' is the round play button). */
-  target: 'build' | 'guests' | 'play' | null;
-  done: (s: CoachState) => boolean;
+  why: string;
+  /** Controls on the way there, first to last: the last one on screen pulses. */
+  target?: string[];
+  /** Ticked off by playing; `from` is how things stood when the lesson began. */
+  done?: (s: CoachState, from: CoachState) => boolean;
+  /** Can be passed with "Got it": things to read, or that may cost too much right now. */
+  next?: boolean;
+  /** Left out when it makes no sense in this resort. */
+  when?: (s: CoachState) => boolean;
 }
 
-const STEPS: Step[] = [
-  { text: 'Tap Build, pick Paths, then draw a footpath from the dock', target: 'build', done: (s) => s.newPaths >= 3 },
-  { text: 'In Rooms, pick Basic and put it beside your path', target: 'build', done: (s) => s.rooms >= 1 },
-  { text: 'Guests get hungry: add a Snack Bar (Food)', target: 'build', done: (s) => s.food >= 1 },
-  { text: 'Press play. The ferry docks early in the month', target: 'play', done: (s) => s.arrived },
-  { text: 'Open Guests and drag a party onto a room', target: 'guests', done: (s) => s.checkedIn >= 1 },
-  { text: 'Guests now spend and review. At the end of the month you get a report', target: null, done: (s) => s.night },
+export type LessonId = 'first' | 'happy' | 'business' | 'design';
+export interface Lesson {
+  id: LessonId;
+  name: string;
+  about: string;
+  steps: Step[];
+}
+
+const dock = (tab: string) => `[data-dock="${tab}"]`;
+const cat = (id: string) => `.cats [data-cat="${id}"]`;
+const card = (name: string) => `.card[aria-label="${name}"]`;
+const view = (id: string) => `[data-bview="${id}"]`;
+
+const PATH: Step = {
+  text: 'Draw a footpath from the dock',
+  why: 'Guests only go where a path leads. Drag to draw it.',
+  target: [dock('build'), cat('paths'), card('Footpath')],
+  done: (s, from) => s.paths - from.paths >= 3 || (from.rooms > 0 && s.rooms > 0),
+};
+const MONTH: Step[] = [
+  {
+    text: 'Press play and wait for the ferry',
+    why: 'It brings new guests early each month. Until you press play, the clock stands still.',
+    target: ['[data-play]'],
+    done: (s, from) => s.arrivals > from.arrivals,
+  },
+  {
+    text: 'Open Guests and drag a party onto a room',
+    why: 'Or tap Check in. The number says how well the room suits them: higher means better reviews.',
+    target: [dock('guests')],
+    done: (s, from) => s.checkIns > from.checkIns,
+  },
+  {
+    text: 'Let the month play out',
+    why: 'Guests pay for their room, food and fun. Then you get a report with the profit and reviews.',
+    done: (s, from) => s.nights > from.nights && !s.night,
+  },
+];
+const FIRST: Step[] = [
+  PATH,
+  { text: 'Put a Basic room beside the path', why: 'If a red sign shows, the path doesn’t reach it yet.', target: [dock('build'), cat('rooms'), card('Basic')], done: (s) => s.rooms >= 1 },
+  { text: 'Add a Snack Bar', why: 'Guests get hungry, and hungry guests leave bad reviews.', target: [dock('build'), cat('food'), card('Snack Bar')], done: (s) => s.food >= 1 },
+  ...MONTH,
+];
+/** Missions about the Main Building start with the hotel instead of a Basic room. */
+const FIRST_HOTEL: Step[] = [
+  PATH,
+  { text: 'Draw your Main Building beside the path', why: 'It holds bedrooms, restaurants and more under one roof.', target: [dock('build'), cat('rooms'), card('Main Building')], done: (s) => s.hotel >= 1 },
+  { text: 'Put a bedroom inside', why: 'In Rooms, pick one of your designs and tap where it goes. Tap the building to go back in.', target: ['.int:not(.des) [data-tab="rooms"]'], done: (s) => s.rooms >= 1 },
+  { text: 'Now somewhere to eat', why: 'Draw a Buffet inside, or build a Snack Bar outside. Hungry guests leave bad reviews.', done: (s) => s.food >= 1 },
+  ...MONTH,
 ];
 
-/** Missions about the Main Building start with the hotel instead of a Basic Room. */
-const HOTEL_STEPS: Step[] = [
-  STEPS[0],
-  { text: 'Pick Main Building (Rooms) and draw its outline beside the path', target: 'build', done: (s) => s.hotel >= 1 },
-  { text: 'Draw bedrooms inside. Tap the building to go back in', target: null, done: (s) => s.rooms >= 1 },
-  { text: 'Guests get hungry: draw a Buffet too, or build a Snack Bar', target: null, done: (s) => s.food >= 1 },
-  ...STEPS.slice(3),
+export const LESSONS: Lesson[] = [
+  { id: 'first', name: 'First guests', about: 'Paths, rooms, food and your first ferry', steps: FIRST },
+  {
+    id: 'happy',
+    name: 'Happy guests',
+    about: 'Room fit, prices, ratings and decoration',
+    steps: [
+      { text: 'Tap one of your room buildings', why: 'Its panel says who it suits, and what would make it better.', done: (s) => s.roomPanel, when: (s) => s.rooms > 0 },
+      { text: 'Choose its price a night', why: 'A higher price earns more, but guests like good value.', target: ['.panel .prices'], done: (s, from) => s.prices !== from.prices, next: true, when: (s) => s.rooms > 0 },
+      { text: 'See what guests want', why: 'Each kind of guest has a budget, a room class and wishes of its own.', target: [dock('guests'), '[data-guide]'], done: (s) => s.wants },
+      { text: 'Tap the star to see your ratings', why: 'Reviews set them, and a good rating brings more guests.', target: ['[data-ratings]'], done: (s) => s.ratings },
+      { text: 'Place two decorations near a room', why: 'A prettier spot suits guests better, and you can charge more there.', target: [dock('build'), cat('decor'), card('Palm Tree')], done: (s, from) => s.decor - from.decor >= 2 },
+      { text: 'Give them something to do', why: 'Tap ⓘ on a card to read about it. Save up if it costs too much now.', target: [dock('build'), cat('fun')], done: (s, from) => s.fun > from.fun, next: true },
+    ],
+  },
+  {
+    id: 'business',
+    name: 'Run the business',
+    about: 'Money, staff, research and goals',
+    steps: [
+      { text: 'Open Business, then Finances', why: 'It shows what earns money and what costs it.', target: [dock('plan'), view('finances')], done: (s) => s.tab === 'plan' && s.view === 'finances' },
+      { text: 'Look at your staff in People', why: 'Maintenance cleans and repairs, operations run activities, security are lifeguards.', target: [dock('plan'), view('people')], done: (s) => s.tab === 'plan' && s.view === 'people' },
+      { text: 'Hire only when you need to', why: 'Wages are paid every month. More rooms need more maintenance.', next: true },
+      { text: 'Open Research', why: 'Topics unlock new buildings and better rooms.', target: [dock('plan'), view('research')], done: (s) => s.tab === 'plan' && s.view === 'research', when: (s) => s.hasResearch },
+      { text: 'Spend XP on a topic', why: 'Medals pay the most XP. Not enough yet? Come back later.', done: (s, from) => s.topics > from.topics, next: true, when: (s) => s.hasResearch },
+      { text: 'Check your goals', why: 'Reach them for medals, which open new islands.', target: [dock('goals')], done: (s) => s.goals, when: (s) => s.hasGoals },
+    ],
+  },
+  {
+    id: 'design',
+    name: 'Design your rooms',
+    about: 'The room designer, and updating what you built',
+    steps: [
+      { text: 'Open the Room designer', why: 'Design a room once, then build it as often as you like.', target: [dock('build'), cat('rooms'), card('Room designer')], done: (s) => s.designer },
+      { text: 'Add a piece of furniture', why: 'Pick one and tap a free tile. Space, a bathroom and comfort raise the class.', target: [dock('build'), cat('rooms'), card('Room designer'), '.des [data-tab="items"]'], done: (s, from) => s.edited || s.designs > from.designs },
+      { text: 'Save your design', why: 'Set its name and price here too. Designing is free: you pay when you build.', target: [dock('build'), cat('rooms'), card('Room designer'), '.des [data-save]'], done: (s, from) => s.designs > from.designs },
+      { text: 'Close the designer', why: 'Your designs are the first cards in Rooms, and in the Main Building too.', target: ['.des [data-close]'], done: (s) => !s.designer },
+      { text: 'Tap a building with an orange arrow', why: 'It has the older version. Update it for the difference in price, or leave it.', done: (s) => s.older === 0, next: true, when: (s) => s.older > 0 },
+      { text: 'Build a room from one of your designs', why: 'Want a second version? “Copy as a new design” keeps the first one.', target: [dock('build'), cat('rooms')], done: (s, from) => s.rooms > from.rooms, next: true },
+    ],
+  },
 ];
+
+/** The next step still to do, from `i` on; `steps.length` when the lesson is over. */
+export function nextStep(steps: Step[], i: number, s: CoachState, from: CoachState): number {
+  while (i < steps.length && ((steps[i].when && !steps[i].when!(s)) || steps[i].done?.(s, from))) i++;
+  return i;
+}
+
+export interface CoachHost {
+  state(): CoachState;
+  /** This mission is about the Main Building. */
+  hotel(): boolean;
+  /** A lesson begins (the clock stops) or ends. */
+  onStart(): void;
+  onEnd(skipped: boolean): void;
+}
 
 export class Coach {
-  private steps = STEPS;
   private el: HTMLElement;
-  private step = -1;
+  private list: HTMLElement;
+  private lesson: Lesson | null = null;
+  private steps: Step[] = [];
+  private step = 0;
+  private from!: CoachState;
+  /** The lesson just finished, while its card offers the next one. */
+  private offer: Lesson | null = null;
+  private timer = 0;
+  private pulsing: Element | null = null;
 
   constructor(
     private root: HTMLElement,
-    private onEnd: () => void = () => {},
+    private host: CoachHost,
   ) {
     this.el = document.createElement('div');
     this.el.className = 'coach glass';
     this.el.hidden = true;
     this.el.setAttribute('role', 'status');
     this.el.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('[data-skip]')) this.finish();
+      const t = e.target as HTMLElement;
+      if (t.closest('[data-skip]')) return this.finish(true);
+      if (t.closest('[data-next]')) return this.go(this.step + 1);
+      const l = t.closest<HTMLElement>('[data-lesson]');
+      if (l) return this.start(l.dataset.lesson as LessonId);
+      if (t.closest('[data-later]')) this.hide();
     });
     root.appendChild(this.el);
+    this.list = document.createElement('div');
+    this.list.className = 'm-backdrop';
+    this.list.hidden = true;
+    this.list.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const l = t.closest<HTMLElement>('[data-lesson]');
+      if (l) return this.start(l.dataset.lesson as LessonId);
+      if (t === this.list || t.closest('[data-close-sheet]')) this.closeList();
+    });
+    root.appendChild(this.list);
+    // Panels and popovers move down to make room for it on small screens.
+    new ResizeObserver(() => root.style.setProperty('--coach-h', `${this.el.offsetHeight}px`)).observe(this.el);
   }
 
+  private static get marks(): string[] {
+    return (store.get(KEYS.coach) ?? '').split(',').filter(Boolean);
+  }
+
+  /** Met the guide before, finished or skipped. */
   static get seen(): boolean {
-    return store.get(KEYS.coach) === '1';
+    return Coach.marks.length > 0;
+  }
+
+  private static mark(m: string): void {
+    if (!Coach.marks.includes(m)) store.set(KEYS.coach, [...Coach.marks, m].join(','));
   }
 
   get active(): boolean {
-    return this.step >= 0;
+    return this.lesson !== null;
   }
 
-  start(hotel = false): void {
-    this.steps = hotel ? HOTEL_STEPS : STEPS;
+  start(id: LessonId = 'first'): void {
+    this.closeList();
+    this.offer = null;
+    this.lesson = LESSONS.find((l) => l.id === id)!;
+    this.steps = id === 'first' && this.host.hotel() ? FIRST_HOTEL : this.lesson.steps;
+    this.host.onStart();
+    this.from = this.host.state();
     this.step = 0;
+    clearInterval(this.timer);
+    // Opening a menu tells nobody, so look a few times a second while a lesson runs.
+    this.timer = window.setInterval(() => this.update(), 250);
+    this.go(0);
+  }
+
+  /** Re-check the current step against the game; passes over any already done. */
+  update(): void {
+    if (!this.lesson) return;
+    const s = this.host.state();
+    this.el.classList.toggle('over', s.editor);
+    const at = nextStep(this.steps, this.step, s, this.from);
+    if (at !== this.step) return this.go(at);
+    this.point();
+  }
+
+  private go(i: number): void {
+    this.step = nextStep(this.steps, i, this.host.state(), this.from);
+    if (this.step >= this.steps.length) return this.finish(false);
+    this.render();
+    this.point();
+  }
+
+  /** End the lesson: skipped, or done and offering the next. */
+  finish(skipped = true): void {
+    if (this.offer) this.hide();
+    if (!this.lesson) return;
+    const done = this.lesson;
+    this.lesson = null;
+    clearInterval(this.timer);
+    Coach.mark(skipped ? 'skip' : done.id);
+    this.offer = skipped ? null : done;
+    this.point();
+    this.render();
+    this.host.onEnd(skipped);
+  }
+
+  private hide(): void {
+    this.offer = null;
     this.render();
   }
 
-  /** Re-check the current step against the game; advances through any already done. */
-  update(s: CoachState): void {
-    if (this.step < 0) return;
-    let moved = false;
-    while (this.step < this.steps.length && this.steps[this.step].done(s)) {
-      this.step++;
-      moved = true;
+  /** All lessons, from the menu. */
+  openList(): void {
+    const done = Coach.marks;
+    const items = LESSONS.map(
+      (l) => `<button class="lesson" data-lesson="${l.id}"><b>${l.name}</b><small>${l.about}</small><span>${done.includes(l.id) ? '✓ Done' : 'Start ›'}</span></button>`,
+    ).join('');
+    this.list.innerHTML = `<section class="m-sheet" role="dialog" aria-label="Guide"><button class="x" data-close-sheet aria-label="Close">✕</button>
+      <h2>Guide</h2><p class="muted">Short lessons in your own resort. The clock stops when one starts.</p>${items}</section>`;
+    this.list.hidden = false;
+    this.list.querySelector<HTMLElement>('[data-lesson]')!.focus();
+  }
+
+  /** True if the list was open. */
+  closeList(): boolean {
+    const was = !this.list.hidden;
+    this.list.hidden = true;
+    return was;
+  }
+
+  /** Pulse the furthest control on the way that is on screen, unless it is already chosen. */
+  private point(): void {
+    let at: Element | null = null;
+    for (const sel of (this.lesson && this.steps[this.step]?.target) || []) {
+      const el = this.root.querySelector<HTMLElement>(sel);
+      if (el?.offsetParent) at = el;
     }
-    if (this.step >= this.steps.length) return this.finish();
-    if (moved) this.render();
-  }
-
-  finish(): void {
-    if (this.step < 0) return;
-    this.step = -1;
-    store.set(KEYS.coach, '1');
-    this.render();
-    this.onEnd();
+    if (at?.matches('.on, .active')) at = null;
+    if (at === this.pulsing && (!at || at.classList.contains('coach-target'))) return;
+    this.pulsing?.classList.remove('coach-target');
+    this.pulsing = at;
+    if (!at) return;
+    at.classList.add('coach-target');
+    if (at.matches('.card, .prices')) at.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   private render(): void {
-    for (const t of this.root.querySelectorAll('.coach-target')) t.classList.remove('coach-target');
-    this.root.classList.toggle('coaching', this.step >= 0);
-    if (this.step < 0) {
+    this.root.classList.toggle('coaching', !!(this.lesson || this.offer));
+    if (!this.lesson && !this.offer) {
       this.el.hidden = true;
       return;
     }
-    const st = this.steps[this.step];
     this.el.hidden = false;
-    this.el.innerHTML = `<span class="coach-n">${this.step + 1}/${this.steps.length}</span><span class="coach-t">${st.text}</span><button data-skip>Skip</button>`;
+    if (this.lesson) {
+      const st = this.steps[this.step];
+      this.el.innerHTML = `<span class="coach-n">${this.step + 1}/${this.steps.length}</span><span class="coach-t">${st.text}<small>${st.why}</small></span>
+        <span class="coach-b">${st.next ? '<button class="go" data-next>Got it</button>' : ''}<button data-skip>Skip</button></span>`;
+    } else {
+      const next = LESSONS[LESSONS.indexOf(this.offer!) + 1];
+      this.el.classList.remove('over');
+      this.el.innerHTML = `<span class="coach-n">✓</span><span class="coach-t">${this.offer!.name}: done!<small>${next ? `Next: ${next.name}. ${next.about}.` : 'That’s the whole guide. Enjoy your islands!'}</small></span>
+        <span class="coach-b">${next ? `<button class="go" data-lesson="${next.id}">Go on</button><button data-later>Later</button>` : '<button class="go" data-later>Close</button>'}</span>`;
+    }
     this.el.classList.remove('bump');
     void this.el.offsetWidth;
     this.el.classList.add('bump');
-    if (st.target) {
-      const sel = st.target === 'play' ? '[data-play]' : `[data-dock="${st.target}"]`;
-      this.root.querySelector(sel)?.classList.add('coach-target');
-    }
   }
 }

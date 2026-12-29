@@ -499,3 +499,14 @@ Feedback: it wasn't clear why some rooms are better, or better for some guests.
       and guests stay away. A path a building already uses still can't be taken from it.
 - [x] **Build menu.** Names on every card, and a labelled Cancel button. Any other menu, or the same
       card again, puts down what you were building.
+
+## Pass 14 — A deeper guide ✅
+
+Feedback: the tutorial should go deeper.
+
+- [x] **Four lessons.** First guests, Happy guests, Run the business, Design your rooms (`coach.ts`).
+      Each step is one instruction and one line on why it matters, ticked off by playing.
+- [x] **Shows the way.** The next control to tap pulses, one tap at a time, inside menus and the
+      room designer too.
+- [x] **Any time.** Each lesson offers the next; all of them are under Guide in the ⋯ menu, for any
+      resort. The clock stops when a lesson starts.

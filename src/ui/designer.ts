@@ -108,6 +108,11 @@ export class RoomDesigner {
     return this.el.querySelector<T>(sel)!;
   }
 
+  /** Something changed since the last save. */
+  get edited(): boolean {
+    return this.undoStack.length > 0;
+  }
+
   get open(): boolean {
     return !this.el.hidden;
   }

@@ -37,7 +37,8 @@ export class InfoPanel {
   private el: HTMLElement;
   private body: HTMLElement;
   private title: HTMLElement;
-  private subject: Subject = null;
+  /** What the panel is about. */
+  subject: Subject = null;
   private last = 0;
 
   constructor(

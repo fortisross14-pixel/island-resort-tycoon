@@ -168,7 +168,9 @@ export class Game {
   private eventCard: EventCard;
   private planRefresh = 0;
   private coach!: Coach;
-  private coachBase = { paths: 0, arrived: false, checkedIn: 0, night: false };
+  private coachCounts = { arrivals: 0, checkIns: 0, nights: 0 };
+  /** The speed to go back to after a lesson. */
+  private coachSpeed: Speed = 1;
   /** The arrival card being placed (dragged, or tapped then a room tapped). */
   private selectedGuest: number | null = null;
   /** Which free room is on offer to them, best first. */
@@ -235,6 +237,7 @@ export class Game {
       onTrayDown: (item, e) => this.onTrayDown(item, e),
       onTraySelect: (item) => this.selectTrayItem(item),
       onMenu: () => this.putDown(),
+      onGuide: () => this.coach.openList(),
       onEditDesign: (id) => this.openDesigner(id),
       onGoals: () => {
         this.putDown();
@@ -395,7 +398,19 @@ export class Game {
       },
       () => ({ name: this.sim.campaign?.def.name ?? 'Sandbox', when: monthYear(this.world.day) }),
     );
-    this.coach = new Coach(hudRoot);
+    this.coach = new Coach(hudRoot, {
+      state: () => this.coachState(),
+      // Missions about the Main Building teach that first.
+      hotel: () => (this.sim.campaign?.def.medals.bronze ?? []).some((g) => g.metric === 'mainRooms'),
+      onStart: () => {
+        this.coachSpeed = this.speed;
+        this.setSpeed(0);
+      },
+      onEnd: (skipped) => {
+        if (this.speed === 0 && this.coachSpeed && !this.sim.night && !this.eventCard.open) this.setSpeed(this.coachSpeed);
+        if (skipped) this.hud.toast('The guide is in the ⋯ menu whenever you want it', 'info');
+      },
+    });
     this.interior = new InteriorEditor(hudRoot, {
       onEdit: (next, exact) => this.afterInterior(this.sim.editInterior(this.mainBuilding?.id ?? -1, next, exact)),
       onResize: (side, by) => this.afterInterior(this.sim.resizeMain(this.mainBuilding?.id ?? -1, side, by)),
@@ -512,7 +527,6 @@ export class Game {
 
   setSpeed(sp: Speed): void {
     this.speed = sp;
-    this.updateCoach();
     this.hud.setSpeed(sp);
     this.stage.requestRender();
   }
@@ -666,41 +680,42 @@ export class Game {
   }
 
   private coachState(): CoachState {
-    const b = this.world.buildings;
-    const c = this.coachBase;
+    const w = this.world;
+    const b = w.buildings;
+    const count = (f: (x: Building) => boolean) => b.reduce((n, x) => n + (f(x) ? 1 : 0), 0);
+    const subject = this.panel.subject;
+    const shown = subject?.kind === 'building' ? w.building(subject.id) : undefined;
     return {
+      paths: w.pathTiles().length,
+      rooms: count((x) => BUILDINGS[x.kind].family === 'rooms' && x.kind !== 'mainBuilding'),
       hotel: this.mainBuilding ? 1 : 0,
-      newPaths: this.world.pathTiles().length - c.paths,
-      rooms: b.filter((x) => BUILDINGS[x.kind].family === 'rooms' && x.kind !== 'mainBuilding').length,
-      food: b.filter((x) => BUILDINGS[x.kind].family === 'food').length,
-      playing: this.speed > 0,
-      arrived: c.arrived,
-      checkedIn: c.checkedIn,
-      night: c.night,
+      food: count((x) => BUILDINGS[x.kind].family === 'food'),
+      fun: count((x) => BUILDINGS[x.kind].family === 'fun'),
+      decor: count((x) => !!BUILDINGS[x.kind].decor),
+      ...this.coachCounts,
+      night: !!this.sim.night,
+      topics: this.sim.researchNodes.filter((n) => n.status.state === 'done').length,
+      prices: JSON.stringify([this.sim.roomRates, w.designs.map((d) => d.price)]),
+      designs: w.designs.reduce((n, d) => n + d.v, 0),
+      older: b.reduce((n, x) => n + (x.parentId === undefined ? w.outdated(x) : 0), 0),
+      tab: this.tab,
+      view: this.hud.businessView,
+      ...this.hud.openPops,
+      goals: this.goals.isOpen,
+      roomPanel: !!shown && BUILDINGS[shown.kind].family === 'rooms' && shown.kind !== 'mainBuilding',
+      designer: this.designer.open,
+      edited: this.designer.open && this.designer.edited,
+      editor: this.designer.open || this.interior.open,
+      hasResearch: this.sim.progression,
+      hasGoals: !!this.sim.campaign,
     };
-  }
-
-  private updateCoach(): void {
-    if (this.coach.active) this.coach.update(this.coachState());
-  }
-
-  /** Start the guided first day on a fresh island, paused so the player can build first. */
-  private startCoach(): void {
-    this.coachBase = { paths: this.world.pathTiles().length, arrived: false, checkedIn: 0, night: false };
-    // Missions about the Main Building teach that first.
-    const goals = this.sim.campaign?.def.medals.bronze ?? [];
-    this.coach.start(goals.some((g) => g.metric === 'mainRooms'));
-    this.setSpeed(0);
   }
 
   private onSimEvent(e: SimEvent): void {
     if (e.type === 'review' || e.type === 'night') this.refreshRatings();
-    if (this.coach.active) {
-      if (e.type === 'ferryDocked' && e.guests > 0) this.coachBase.arrived = true;
-      if (e.type === 'checkedIn') this.coachBase.checkedIn++;
-      if (e.type === 'night') this.coachBase.night = true;
-      queueMicrotask(() => this.updateCoach());
-    }
+    if (e.type === 'ferryDocked' && e.guests > 0) this.coachCounts.arrivals++;
+    if (e.type === 'checkedIn') this.coachCounts.checkIns++;
+    if (e.type === 'night') this.coachCounts.nights++;
     switch (e.type) {
       case 'ferryArriving':
         this.sfx.play('horn');
@@ -1417,6 +1432,7 @@ export class Game {
 
   /** Start a scenario or the sandbox on a fresh island. */
   private startNewGame(choice: NewGameChoice): void {
+    this.coach.finish();
     const scenario = 'scenario' in choice ? SCENARIOS.find((x) => x.id === choice.scenario) : undefined;
     const island = scenario ? scenario.island : SANDBOX_ISLAND;
     const fresh = World.onIsland(islandLayout(island), scenario ? scenario.startMoney : 50000);
@@ -1441,8 +1457,7 @@ export class Game {
     this.onWorldChange();
     this.setSpeed(1);
     this.save();
-    if ('scenario' in choice && choice.tutorial) return this.startCoach();
-    this.coach.finish();
+    if ('scenario' in choice && choice.tutorial) return this.coach.start();
     this.hud.toast(scenario ? `${scenario.name}: ${scenario.twist ? `${TWISTS[scenario.twist].icon} ${TWISTS[scenario.twist].text.toLowerCase()}` : scenario.prebuilt ? 'the old resort needs work' : 'build rooms and paths before the first ferry'}` : 'Sandbox: everything is unlocked', 'info');
   }
 
@@ -1538,7 +1553,7 @@ export class Game {
     if (this.selectedGuest !== null) this.showRoomMarks();
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.save(), 300);
-    this.updateCoach();
+    this.coach.update();
   }
 
   /** Autosave; `backup` first keeps the previous save as the day's restore point. */
@@ -2086,6 +2101,7 @@ export class Game {
   private back(): void {
     if (this.newGame.open) return void this.newGame.cancel();
     if (!this.certificate.hidden) return void (this.certificate.hidden = true);
+    if (this.coach.closeList()) return;
     if (this.report.open) return;
     if (this.hud.closePopover()) return;
     if (this.goals.isOpen) return this.goals.toggle(false);

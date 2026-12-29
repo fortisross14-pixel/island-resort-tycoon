@@ -139,7 +139,7 @@ export class NewGameDialog {
     return !this.el.hidden;
   }
 
-  /** `guide`: tick "Guide me through the first day" by default. */
+  /** `guide`: tick "Show me how to play" by default. */
   show(canCancel: boolean, guide = false): void {
     const cards = SCENARIOS.map(
       (s) => `<button class="choice" data-scenario="${s.id}">
@@ -150,7 +150,7 @@ export class NewGameDialog {
     ).join('');
     this.el.innerHTML = `<section class="report newgame" role="dialog" aria-label="New game">
       <header><small>Island Resort Tycoon</small><h2>New island</h2></header>
-      <label class="guide"><input type="checkbox" data-tutorial ${guide ? 'checked' : ''} /> Guide me through the first day</label>
+      <label class="guide"><input type="checkbox" data-tutorial ${guide ? 'checked' : ''} /> Show me how to play</label>
       <div class="choices">${cards}
         <button class="choice" data-sandbox><b>Sandbox</b><span class="island">Twin Palms · medium island</span><span>Every building unlocked, 50,000 coins, no goals. Build what you like.</span></button>
       </div>
