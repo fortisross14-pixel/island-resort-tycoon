@@ -581,3 +581,19 @@ Step 3 of the loop plan: a session gets a start, a goal and a place to stop.
 - **Reach:** the scripted player, going after its goals, reached 58 of 128 (two missions on small islands, two on bigger ones). Weakest: rating (2 of 12), the Honeymoon cruise (1 of 8) and the Family ferry (0 of 5). Watch these when real play comes in.
 
 Next: pick three upgrades to bring, and room designs that travel with you.
+
+## Pass 20 — Three upgrades, and designs that travel ✅
+
+Step 4 of the loop plan: the same island plays differently with other picks.
+
+- **Ten topics are upgrades** (`src/sim/upgrades.ts`); you bring three to each new resort. Buildings, furniture, cheaper supplies, solar panels and storm shutters work everywhere and never take a place.
+- **Rules, not numbers:** Better Beds became Soundproof Rooms (clashing neighbours don't mind), Travel Brochures give a fourth boat to choose from, Loyalty Card sends two more parties of the kind you have most hearts with, Golf Carts make no walk too far, Gardeners keep decoration like new, Chef School sells meals for a quarter more.
+- **Empty places** can be filled later under Business → Research. There's no swapping.
+- **The sandbox** lends you all ten to try, three at a time.
+- **Resorts from before** keep every upgrade you research (`sim.brought` is null there).
+- **Room designs live in the profile**, prices included, and every new resort starts with them. One with furniture you haven't researched waits for it.
+- **Measured** (scripted player, 18 months, 10 tries on each of two islands): none makes a resort clearly worse. Loyalty Card, Chef School and Golf Carts add the most. Stylists, Gardeners, Happy Hour and Brochures did next to nothing for a player who doesn't build or choose for them. The first versions of Chef School and Golf Carts lost money, which is why they changed.
+- **The Grand Hotel** starts with 40,000 coins instead of 36,000: the scripted player sometimes ran dry. Silver in 24 of 24 tries, with or without upgrades.
+- Fixed: on a phone, the Research panel was wider than the screen.
+
+Next: regulars, guests you know by name.

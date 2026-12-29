@@ -64,13 +64,13 @@ export function fitHtml(sim: Sim, room: Building): string {
 }
 
 /** What each kind of guest looks for: opened from the Guests tab. */
-export function guideHtml(): string {
+export function guideHtml(sim: Sim): string {
   const rows = TYPES.map((t) => {
     const d = GUEST_TYPES[t];
     return `<tr><th>${PLURAL[t]}</th><td>${ROOM_CLASSES[d.tier]}${classStars(d.tier)}</td><td class="n">${d.budget[0]}–${d.budget[1]}</td><td>${d.wishPool.map((w) => WISH_WORDS[w]).join(', ').replace(/^./, (c) => c.toUpperCase())}</td></tr>`;
   }).join('');
   return `<b>What guests want</b>
     <p>A match starts at ${MATCH_BASE}: right class +10, each wish near the room +${WISH_MET}, each one missing −${Math.abs(WISH_UNMET)}. It's how happy they start their stay. Near means within ${NEARBY_TILES} steps of path.</p>
-    ${neighbourGuide()}
+    ${neighbourGuide(sim)}
     <table class="guide"><thead><tr><th></th><th>Room</th><th>A night</th><th>May ask for</th></tr></thead><tbody>${rows}</tbody></table>`;
 }

@@ -195,9 +195,9 @@ describe('research upgrades', () => {
   it('take effect once researched', () => {
     const { sim } = resort();
     sim.progression = true;
-    const base = sim.demand;
+    expect(sim.upgraded('brochures')).toBe(false);
     sim.research.done.add('brochures');
-    expect(sim.demand).toBe(base + 1);
+    expect(sim.upgraded('brochures')).toBe(true);
     sim.research.points = 500;
     expect(sim.researchTopic('rooftops')).toMatchObject({ ok: false });
   });

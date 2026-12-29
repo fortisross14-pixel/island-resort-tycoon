@@ -83,7 +83,7 @@ export class GoalsView {
   }
 }
 
-export type NewGameChoice = { scenario: string; tutorial: boolean } | { sandbox: true };
+export type NewGameChoice = ({ scenario: string; tutorial: boolean } | { sandbox: true }) & { bring?: string[] };
 
 /** Choose a scenario or the sandbox. */
 export class NewGameDialog {

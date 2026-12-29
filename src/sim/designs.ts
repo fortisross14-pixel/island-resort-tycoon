@@ -215,6 +215,9 @@ export function startingDesigns(prices: Record<number, PriceStep> = {}): RoomDes
   });
 }
 
+/** One of the four every resort starts with, unchanged. */
+export const isStarter = (d: Pick<RoomDesign, 'w' | 'h' | 'items'>): boolean => startingDesigns().some((s) => sameLayout(s, d));
+
 // ---------- inside the Main Building ----------
 
 /** A room of the Main Building that was built from a design. */

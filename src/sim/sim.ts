@@ -1,5 +1,6 @@
 import { dateText, dayOfMonth, duration } from './calendar';
-import { extraPoints, lodgeOf, startingDesigns, tidyMarks, updateRooms } from './designs';
+import { UPGRADES, UPGRADE_SLOTS, isUpgrade } from './upgrades';
+import { extraPoints, isStarter, lodgeOf, startingDesigns, tidyMarks, updateRooms } from './designs';
 import { HOTEL_KINDS, ITEMS, editCost, type ItemKind, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
 import { BUILDINGS } from './buildings';
 import { AUTO_PENALTY, accessOf, matchScore, roomTier, sumNotes, wishMet, type Match, type MatchNote, type Matchable, type Wish } from './match';
@@ -521,6 +522,8 @@ export interface SimSnapshot {
   harbour?: Harbour;
   /** The season and its goal (Pass 19). */
   season?: Season;
+  /** The upgrades you brought (Pass 20). */
+  upgrades?: string[];
 }
 
 export interface LivingState {
@@ -586,6 +589,11 @@ export function coupleShare(stars: number): number {
 }
 
 export type CheckInResult = { ok: true; score: number } | { ok: false; reason: string };
+
+/** Chef School: what a meal sells for. */
+const CHEF_PRICE = 1.25;
+/** Loyalty Card: how many more parties your favourites send. */
+export const LOYAL_PARTIES = 2;
 
 export class Sim {
   minutes = DAY_START;
@@ -667,6 +675,10 @@ export class Sim {
       this.spots.clear();
     });
     world.gate = (kind) => this.buildGate(kind);
+    world.furnitureGate = (d) => {
+      const no = isStarter(d) ? undefined : d.items.find((i) => !this.canFurnish(i.kind));
+      return no ? { ok: false, reason: `Research ${NODES.find((n) => n.id === ITEMS[no.kind].topic)?.name ?? ITEMS[no.kind].name} first` } : { ok: true };
+    };
     this.appeal = new AppealMap(world);
   }
 
@@ -707,9 +719,33 @@ export class Sim {
 
   // ---------- the living island (Pass 9) ----------
 
-  /** An upgrade is in effect (everything is in the sandbox). */
+  /**
+   * The upgrades brought to this resort (Pass 20). Null in resorts from before you had to choose:
+   * there, all you have researched works.
+   */
+  brought: string[] | null = null;
+
+  /** You've done the research (everything is, in the sandbox). */
+  hasUpgrade = (id: string): boolean => !this.progression || this.research.done.has(id);
+
+  /** An upgrade is in effect here. */
   upgraded(id: string): boolean {
-    return this.living && (!this.progression || this.research.done.has(id));
+    if (this.brought && isUpgrade(id)) return this.living && this.brought.includes(id);
+    return this.living && this.hasUpgrade(id);
+  }
+
+  /** Upgrades that could still come: there's a place, and you have them. */
+  get canBring(): string[] {
+    if (!this.brought || this.brought.length >= UPGRADE_SLOTS) return [];
+    return UPGRADES.map((u) => u.id).filter((id) => this.hasUpgrade(id) && !this.brought!.includes(id));
+  }
+
+  /** Fill an empty place. There's no swapping: what you brought makes this resort what it is. */
+  bring(id: string): Result {
+    if (!this.canBring.includes(id)) return { ok: false, reason: 'No place for that here' };
+    this.brought!.push(id);
+    this.appealUpgrades();
+    return { ok: true };
   }
 
   /** Give this resort its own weather and events. */
@@ -917,11 +953,10 @@ export class Sim {
       if (b.kind === 'restrooms') return { ...def, capacity: Math.max(2, units * 2) };
       // Pass 10: seats and quality come from the room you furnished.
       const q = b.quality ?? 1;
-      const chef = def.need === 'hunger' && this.upgraded('chefSchool') ? 10 : 0;
       return {
         ...def,
         capacity: units,
-        gain: Math.round(def.gain * (0.75 + q * 0.1)) + chef,
+        gain: Math.round(def.gain * (0.75 + q * 0.1)),
         service: Math.max(3, def.service * (1.1 - q * 0.06)),
         lineMax: Math.max(def.lineMax, Math.round(units / 3)),
         bonus: { ...def.bonus, comfort: (def.bonus?.comfort ?? 0) + Math.round(q * 2.5) },
@@ -929,11 +964,10 @@ export class Sim {
     }
     if (!b.modules && !this.living) return def;
     const seats = (hasModule(b, 'terrace') ? 6 : 0) + (hasModule(b, 'cabanas') ? 6 : 0);
-    const chef = def.need === 'hunger' && this.upgraded('chefSchool') ? 10 : 0;
-    if (!seats && !chef && !b.modules) return def;
+    if (!seats && !b.modules) return def;
     const bonus = { ...def.bonus };
     if (hasModule(b, 'stage')) bonus.fun = (bonus.fun ?? 0) + 20;
-    return { ...def, capacity: def.capacity + seats, gain: def.gain + chef + (hasModule(b, 'waterSlide') ? 25 : 0), bonus };
+    return { ...def, capacity: def.capacity + seats, gain: def.gain + (hasModule(b, 'waterSlide') ? 25 : 0), bonus };
   }
 
   // ---------- the Main Building and automation (Pass 8) ----------
@@ -997,7 +1031,7 @@ export class Sim {
     if (plan.cost > w.money) return { ok: false, reason: 'Not enough coins' };
     const kind = lodgeOf(w.design(design)!);
     const lodges = w.buildings.filter((b) => b.design?.id === design && b.parentId === undefined && w.outdated(b));
-    const gate = lodges.some((b) => b.kind !== kind) ? this.buildGate(kind) : null;
+    const gate = lodges.some((b) => b.kind !== kind) ? w.designGate(w.design(design)!) : null;
     if (gate && !gate.ok) return gate;
     // Money back comes first, so it can pay for the rest.
     const main = w.buildings.find((b) => b.kind === 'mainBuilding');
@@ -1197,15 +1231,19 @@ export class Sim {
     if (t) addScore(this.scores(g), 'decor', this.appeal.viewFor(g.type, t.x, t.y));
   }
 
+  /** Does a room have what a guest asks for? With Golf Carts, nowhere is far from the dock. */
+  wishMet(room: Building, w: Wish): boolean {
+    return (w === 'shortWalk' && this.upgraded('golfCarts')) || wishMet(this.paths, this.world, room, w);
+  }
+
   match(g: Matchable, room: Building): Match {
-    const { notes } = matchScore(this.paths, this.world, g, room, this.roomRate(room));
+    const { notes } = matchScore(this.paths, this.world, g, room, this.roomRate(room), (w) => this.wishMet(room, w));
     if (this.needsElevator(room)) notes.push({ ok: false, text: 'So many stairs!', points: -15 });
     const stars = this.starsOf(room);
     if (stars) notes.push({ ok: true, text: stars >= 2 ? 'What a spot!' : 'Nice spot', points: stars * 3 });
     const extra = room.design ? extraPoints(this.roomTier(room), room.design.comfort) : 0;
     if (extra) notes.push({ ok: true, text: 'Well furnished', points: extra });
     if (hasModule(room, 'balconies')) notes.push({ ok: true, text: 'Balconies', points: 8 });
-    if (this.upgraded('betterBeds')) notes.push({ ok: true, text: 'Better Beds', points: 5 });
     if (this.hosting && g.type) notes.push(...this.neighbourNotes(g.type, room, g.id));
     return { score: sumNotes(notes), notes };
   }
@@ -1465,7 +1503,7 @@ export class Sim {
       let use = 0;
       if (def.family === 'rooms') use = this.capacity(b) ? this.occupancy(b.id) / this.capacity(b) : 0;
       else if (this.venues[b.id]) use = Math.min(1, this.venues[b.id].visitsToday / 40);
-      const kept = def.family === 'decor' && this.upgraded('gardeners') ? 0.4 : 1;
+      const kept = def.family === 'decor' && this.upgraded('gardeners') ? 0 : 1;
       const wear = (BASE_WEAR[def.family] ?? 1) * (1 + 0.5 * use) * k * kept;
       b.condition = Math.max(0, Math.round((conditionOf(b) - wear) * 10) / 10);
     }
@@ -1616,8 +1654,15 @@ export class Sim {
     return this.campaign?.def.twist === 'festivals' && month % 6 === 0;
   }
 
+  /** Loyalty Card: the kind you have most hearts with, so spending them can change who comes. */
+  get favourite(): GuestType | null {
+    if (!this.hosting || !this.upgraded('loyalty')) return null;
+    const h = this.harbour.hearts;
+    return GUEST_TYPE_KEYS.reduce<GuestType | null>((best, t) => ((h[t] ?? 0) > (best ? h[best]! : 0) ? t : best), null);
+  }
+
   private crowdFor(month: number): number {
-    const usual = arrivalsForDay(this.hosting ? this.harbour.ferryMonth : month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
+    const usual = arrivalsForDay(this.hosting ? this.harbour.ferryMonth : month, this.rating) + (this.favourite ? LOYAL_PARTIES : 0);
     return this.festival(month) ? Math.round(usual * 1.8) : usual;
   }
 
@@ -1928,7 +1973,9 @@ export class Sim {
     }
     if (!this.hosting) return;
     // Who's coming is settled now, so you can see them on their way and keep them a room.
-    for (const run of f.runs) run.types = Array.from({ length: run.parties }, () => this.pickGuestType());
+    // Your favourites come early, on the first boats.
+    let loyal = this.favourite ? LOYAL_PARTIES : 0;
+    for (const run of f.runs) run.types = Array.from({ length: run.parties }, () => (loyal-- > 0 ? this.favourite! : this.pickGuestType()));
     this.harbour.trips.forEach((t, i) => {
       const def = boatDef(t.id);
       if (def && !t.landed) f.runs!.push({ at: BOAT_AT + i * 75, parties: boatParties(def), types: boatManifest(def), boat: t.id });
@@ -2068,7 +2115,9 @@ export class Sim {
   expected(type: GuestType): number {
     const weights = this.guestMix();
     const all = weights.reduce((a, b) => a + b, 0);
-    return (Math.min(this.demand, this.welcomeCapacity) * weights[GUEST_TYPE_KEYS.indexOf(type)]) / (all || 1);
+    const loyal = this.favourite ? LOYAL_PARTIES : 0;
+    const others = Math.max(0, Math.min(this.demand, this.welcomeCapacity) - loyal);
+    return (others * weights[GUEST_TYPE_KEYS.indexOf(type)]) / (all || 1) + (this.favourite === type ? loyal : 0);
   }
 
   private guestMix(): number[] {
@@ -2153,7 +2202,7 @@ export class Sim {
 
   /** Move along waypoints. Returns true on reaching the last one. */
   private walk(g: Guest, dt: number): boolean {
-    let budget = WALK_SPEED * (this.upgraded('golfCarts') ? 1.4 : 1) * dt;
+    let budget = WALK_SPEED * dt;
     while (budget > 0 && g.wp < g.waypoints.length) {
       const t = g.waypoints[g.wp];
       const dx = t.x - g.x;
@@ -2284,7 +2333,9 @@ export class Sim {
 
   /** What a party pays at a venue: per person, or per child at the Kids' Club. */
   private partyPrice(g: Guest, b: Building, v: Venue): number {
-    const each = priceOf(b.kind, v.price);
+    // Chef School: guests gladly pay more for a meal.
+    const chef = this.upgraded('chefSchool') && VENUES[b.kind]?.need === 'hunger' ? CHEF_PRICE : 1;
+    const each = Math.round(priceOf(b.kind, v.price) * chef);
     const people = this.venueDef(b)?.perChild ? Math.max(1, g.size - 2) : g.size;
     // Bolt-ons: cocktails with the meal, drinks in the pool.
     if (hasModule(b, 'swimBar')) return 6 * people;
@@ -2494,9 +2545,15 @@ export class Sim {
     });
   }
 
+  /** How two kinds next door to each other get on here: with Soundproof Rooms, nobody minds. */
+  getOn(a: GuestType, b: GuestType): number {
+    const p = getOn(a, b);
+    return p < 0 && this.upgraded('betterBeds') ? 0 : p;
+  }
+
   /** The best and the worst of the company next door; a crowd of either counts once. */
   private neighbourNotes(type: GuestType, room: Building, self?: number): MatchNote[] {
-    const all = this.neighboursOf(room, self).map((g) => ({ g, points: getOn(type, g.type) }));
+    const all = this.neighboursOf(room, self).map((g) => ({ g, points: this.getOn(type, g.type) }));
     const notes: MatchNote[] = [];
     const best = all.filter((x) => x.points > 0).sort((a, b) => b.points - a.points)[0];
     const worst = all.filter((x) => x.points < 0).sort((a, b) => a.points - b.points)[0];
@@ -2510,7 +2567,7 @@ export class Sim {
   pleases(g: Guest, room: Building, score = this.match(g, room).score): boolean {
     const w = boatDef(g.boat)?.wish;
     if (!w) return false;
-    if (w.kind === 'near') return wishMet(this.paths, this.world, room, w.wish);
+    if (w.kind === 'near') return this.wishMet(room, w.wish);
     return w.kind === 'great' ? score >= HEART_MATCH : this.neighboursOf(room, g.id).some((o) => o.boat === g.boat);
   }
 
@@ -2518,7 +2575,7 @@ export class Sim {
   private settleIn(g: Guest, room: Building): void {
     const around = this.neighboursOf(room, g.id);
     for (const o of around) {
-      const p = getOn(o.type, g.type);
+      const p = this.getOn(o.type, g.type);
       if (!p) continue;
       o.satisfaction = Math.max(0, Math.min(100, o.satisfaction + (p > 0 ? 3 : -5)));
       if (p < 0) this.remember(o, room.id, -5, 'the neighbours weren’t our kind of people');
@@ -2636,12 +2693,12 @@ export class Sim {
     return s.goal?.boat && !s.tally.kept.includes(s.goal.boat) && this.day < lastMonth(s) ? s.goal.boat : undefined;
   }
 
-  /** The three boats on offer for next month. They stay the same until the month is over. */
+  /** The boats on offer for next month. They stay the same until the month is over. */
   get boatOffers(): BoatDef[] {
     const h = this.harbour;
     if (h.offersFor !== this.day + 1) {
       const rng = new Rng(h.dice);
-      h.offers = drawOffers(h, this.rating, (k) => this.world.buildings.some((b) => b.kind === k), () => rng.next(), this.wantedBoat);
+      h.offers = drawOffers(h, this.rating, (k) => this.world.buildings.some((b) => b.kind === k), () => rng.next(), this.wantedBoat, this.upgraded('brochures'));
       h.dice = rng.state;
       h.offersFor = this.day + 1;
     }
@@ -2809,7 +2866,7 @@ export class Sim {
 
   /** Tiles guests will happily walk from their room. */
   private get farTiles(): number {
-    return this.upgraded('golfCarts') ? FAR_TILES * 1.5 : FAR_TILES;
+    return this.upgraded('golfCarts') ? Infinity : FAR_TILES;
   }
 
   private roomDistance(room: Building, key: string, goals: Tile[]): number {
@@ -2983,6 +3040,7 @@ export class Sim {
       ferry: { ...this.ferry },
       guests: this.guests.filter((g) => g.state !== 'gone').map((g) => structuredClone(g)),
       today: { ...this.today },
+      ...(this.brought ? { upgrades: [...this.brought] } : {}),
       ...(this.living ? { living: structuredClone(this.life) } : {}),
       ...(this.hosting ? { harbour: structuredClone(this.harbour), season: structuredClone(this.season) } : {}),
     };
@@ -3026,6 +3084,7 @@ export class Sim {
     this.today = { ...s.today };
     this.harbour = s.harbour ? structuredClone(s.harbour) : freshHarbour(this.world.day, (s.rng ^ 0x51ab) | 0);
     this.season = s.season ? structuredClone(s.season) : freshSeason(this.world.day, (s.rng ^ 0x5ea5) | 0);
+    this.brought = s.upgrades ? [...s.upgrades] : null;
     this.life = s.living ? structuredClone(s.living) : freshLiving((s.rng ^ 0x2f6b) | 0);
     this.spell = null;
     this.spots.clear();

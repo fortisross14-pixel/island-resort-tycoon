@@ -12,7 +12,7 @@ import { WISHES, verdictOf, type Match, type Wish } from '../sim/match';
 import { PLURAL, meantFor } from '../sim/fit';
 import { ROOM_BASE_RATE } from '../sim/needs';
 import { BUILD, buildName } from '../update';
-import { VERDICTS, className, classStars, guideHtml, notesHtml } from './fitView';
+import { VERDICTS, className, classStars, notesHtml } from './fitView';
 import type { Branch, NodeStatus, ResearchNode } from '../sim/research';
 import { LIKES } from '../sim/ratings';
 import { tabsHtml, treeHtml } from './researchTree';
@@ -118,6 +118,11 @@ export interface HudHandlers {
   /** A party in the Staying list was tapped. */
   onSelectStaying(id: number): void;
   onResearch(id: string): void;
+  /** Bring an upgrade to this resort. */
+  onBring(id: string): void;
+  upgrades(picked: string | null, open: boolean): string;
+  /** What each kind of guest wants, here. */
+  guestGuide(): string;
   onGoals(): void;
   onToggleSound(): void;
   onToggleMotion(): void;
@@ -460,6 +465,7 @@ export class Hud {
           <div class="bview" data-bv="people" hidden></div>
           <div class="bview" data-bv="research" hidden>
             <p class="job">⭐ <b data-points>0</b> XP to spend. Medals pay most; happy guests add a little every month.</p>
+            <div data-upgrades></div>
             <div class="research-cards" data-research-cards></div>
           </div>
         </div>
@@ -536,6 +542,11 @@ export class Hud {
       const t = e.target as HTMLElement;
       const tab = t.closest<HTMLElement>('[data-branch]');
       if (tab) return this.showTree(tab.dataset.branch as Branch);
+      const up = t.closest<HTMLElement>('[data-up]');
+      if (up) return this.refreshUpgrades(up.dataset.up!);
+      const places = t.closest<HTMLElement>('[data-places-open]');
+      if (places) return this.refreshUpgrades(null, places.getAttribute('aria-expanded') !== 'true');
+      if (t.closest('[data-bring]') && this.pickedUpgrade) return h.onBring(this.pickedUpgrade);
       const c = t.closest<HTMLElement>('[data-node]');
       if (c) h.onResearch(c.dataset.node!);
     });
@@ -1012,7 +1023,7 @@ export class Hud {
 
   private showGuide(): void {
     this.infoFor = null;
-    this.infoPop.innerHTML = `<button class="x" data-close aria-label="Close">${UI.close}</button>${guideHtml()}`;
+    this.infoPop.innerHTML = `<button class="x" data-close aria-label="Close">${UI.close}</button>${this.handlers.guestGuide()}`;
     this.infoPop.classList.add('wide');
     this.infoPop.hidden = false;
   }
@@ -1105,6 +1116,13 @@ export class Hud {
     this.researchKey = key;
     this.root.querySelector('[data-points]')!.textContent = String(points);
     this.showTree(this.branch);
+  }
+
+  private pickedUpgrade: string | null = null;
+  /** The upgrades of this resort, over the trees (Pass 20). */
+  refreshUpgrades(picked: string | null = null, open = !!picked): void {
+    this.pickedUpgrade = picked;
+    this.root.querySelector('[data-upgrades]')!.innerHTML = this.handlers.upgrades(picked, open);
   }
 
   private researchRows: Array<{ node: ResearchNode; status: NodeStatus }> = [];

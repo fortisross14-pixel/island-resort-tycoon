@@ -488,7 +488,7 @@ export class RoomDesigner {
             const older = v.uses(x.id).older;
             return chip(`data-open="${x.id}"`, '🛏️', x.name, `${'◆'.repeat(designClass(x))}${older ? ` · ↑ ${older} older` : ''}`, x.id === d.id);
           })
-          .join('') + chip('data-fresh', '➕', 'New design', 'Start empty', d.id === undefined)
+          .join('') + chip('data-fresh', '➕', 'New design', 'Start empty', d.id === undefined) + '<p class="int-sub">They come with you to every new resort.</p>'
       );
     if (this.tab === 'items')
       return (

@@ -27,8 +27,8 @@ from reviews and Research Offices.
 | Rooftop Pools | 35 | Tall Buildings and Pool | A pool on top of your rooms |
 | Bathrooms | 14 |  | Main Building: a bathroom in the room |
 | Jacuzzis | 45 | Bathrooms | Main Building: for Superior rooms and Suites |
-| Better Beds | 16 |  | Every room match +5 |
-| Room Comforts | 26 | Better Beds | Main Building: sofas, TVs, pianos, Lounge |
+| Soundproof Rooms | 16 |  | Clashing neighbours no longer mind |
+| Room Comforts | 26 | Soundproof Rooms | Main Building: sofas, TVs, pianos, Lounge |
 | Minibars | 24 | Room Comforts | Main Building: a cold drink in the room |
 
 ### Food
@@ -38,7 +38,7 @@ from reviews and Research Offices.
 | Bulk Suppliers | 16 |  | Supplies cost a quarter less |
 | Themed Restaurants | 60, ★3 | Bulk Suppliers | Italian, Seafood and Asian |
 | Fine Dining | 90, ★4 | Themed Restaurants | Luxury meals |
-| Chef School | 60 | Themed Restaurants | Every meal fills and pleases more |
+| Chef School | 60 | Themed Restaurants | Meals please more and sell for a quarter more |
 | Beach Bar | 15 |  | Drinks on the shore |
 | Lobby Bar | 22 | Beach Bar | Main Building: a bar inside |
 | Beach Club | 50 | Beach Bar | Daybeds and drinks on the sand |
@@ -67,7 +67,7 @@ from reviews and Research Offices.
 | Water Features | 24 | Tropical Garden | A koi pond and a waterfall |
 | Wildlife | 24 | Tropical Garden | Flamingos and parrots |
 | Nature Reserve | 50 | Wildlife | Sea views and jungle please twice as much |
-| Gardeners | 22 | Tropical Garden | Decoration wears out far slower |
+| Gardeners | 22 | Tropical Garden | Decoration never wears out |
 | Solar Power | 30 |  | Solar panels cut upkeep by a third |
 | Storm Shutters | 25 | Solar Power | Storms do no damage |
 | Eco Resort | 100 | Storm Shutters | All upkeep a quarter less |
@@ -92,11 +92,11 @@ from reviews and Research Offices.
 | Topic | Cost | After | What it does |
 |---|---|---|---|
 | Front Desk | 15 |  | Auto-assign and longer patience |
-| Golf Carts | 45 | Front Desk | Guests get around 40% faster |
+| Golf Carts | 45 | Front Desk | No walk is too far for your guests |
 | Conference Hall | 80, ★3 | Front Desk | Brings business guests |
 | Helipad | 120, ★4 | Conference Hall | VIPs fly in |
-| Travel Brochures | 18 |  | 1 more party every month |
-| Loyalty Card | 70 | Travel Brochures and Better Beds | 3 more parties every month |
+| Travel Brochures | 18 |  | Choose from 4 boats, not 3 |
+| Loyalty Card | 70 | Travel Brochures and Soundproof Rooms | Your ♥ favourites send 2 more parties a month |
 | Excursions | 20 |  | Boat tours to the sea life |
 
 ## Bolt-ons (Pass 9)

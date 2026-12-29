@@ -142,7 +142,7 @@ export function wishMet(paths: PathGraph, world: World, room: Building, wish: Wi
  * Score 0–100 for putting a guest in a room; it becomes their starting satisfaction.
  * `rate` is the room's nightly rate, if known.
  */
-export function matchScore(paths: PathGraph, world: World, guest: Matchable, room: Building, rate?: number): Match {
+export function matchScore(paths: PathGraph, world: World, guest: Matchable, room: Building, rate?: number, met: (w: Wish) => boolean = (w) => wishMet(paths, world, room, w)): Match {
   const notes: MatchNote[] = [];
   const tier = roomTier(room.kind);
   const gap = guest.tier - tier;
@@ -162,8 +162,8 @@ export function matchScore(paths: PathGraph, world: World, guest: Matchable, roo
     }
   }
   for (const w of guest.wishes) {
-    const met = wishMet(paths, world, room, w);
-    notes.push({ ok: met, text: met ? WISHES[w].met : WISHES[w].unmet, points: met ? WISH_MET : WISH_UNMET });
+    const ok = met(w);
+    notes.push({ ok, text: ok ? WISHES[w].met : WISHES[w].unmet, points: ok ? WISH_MET : WISH_UNMET });
   }
   return { score: sumNotes(notes), notes };
 }

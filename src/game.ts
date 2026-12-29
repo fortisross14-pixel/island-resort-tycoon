@@ -14,8 +14,11 @@ import { tidyStroke, travelled } from './sim/strokes';
 import { History } from './sim/history';
 import { World, manhattanSteps, type Building, type PathPlan, type Tile } from './sim/world';
 import { GUEST_TYPES, type NightReport, Sim, TICK, type Guest, type SimEvent } from './sim/sim';
-import { THANKS, boatDef, getOn } from './sim/boats';
+import { THANKS, boatDef } from './sim/boats';
 import { SeasonView, seasonChip, seasonLine, seasonPanel } from './ui/seasonView';
+import { guideHtml } from './ui/fitView';
+import { broughtHtml } from './ui/upgradeView';
+import { isUpgrade, tidyPicks, upgradeNode } from './sim/upgrades';
 import { boatCards, wayHtml, wishText } from './ui/boatView';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
@@ -253,7 +256,10 @@ export class Game {
     // Resorts from before Pass 5 get their Welcome Center too.
     if (this.world.layout.terrain) this.world.placeWelcomeCenter();
     if (save) this.world.ensureDesigns(this.sim.roomRates);
-    else this.world.ensureDesigns();
+    else {
+      this.world.carryDesigns(this.profile.designs);
+      this.world.ensureDesigns();
+    }
     this.history = new History(this.world);
     this.stage = new Stage(canvas);
     this.view = new WorldView(this.stage, this.world);
@@ -350,6 +356,9 @@ export class Game {
       onStaffDropMap: (id, x, y) => this.staffDropMap(id, x, y),
       onAutoAssign: () => this.autoAssign(),
       onResearch: (id) => this.research(id),
+      onBring: (id) => this.bring(id),
+      guestGuide: () => guideHtml(this.sim),
+      upgrades: (picked, open) => broughtHtml(this.sim, picked, open),
     });
     this.hud.onBusinessView = () => this.refreshBusiness();
     this.panel = new InfoPanel(hudRoot, this.sim, {
@@ -868,7 +877,20 @@ export class Game {
     this.refreshResearch(true);
     this.sfx.play('chime');
     const node = this.sim.researchNodes.find((n) => n.node.id === id)?.node;
+    if (isUpgrade(id) && this.sim.brought) return this.hud.celebrate('New upgrade', `${upgradeNode(id).name}: ${this.sim.canBring.includes(id) ? 'there’s a place for it here' : 'bring it to your next resort'}`, false);
     this.hud.celebrate('Research done', node ? (node.unlocks.length ? `${node.name}: ready to build` : `${node.name}: ${node.blurb}`) : '', false);
+  }
+
+  /** An upgrade takes an empty place here, for good. */
+  private bring(id: string): void {
+    const r = this.sim.bring(id);
+    this.sfx.play(r.ok ? 'chime' : 'error');
+    if (!r.ok) return this.hud.toast(r.reason);
+    this.profile.brought = [...this.sim.brought!];
+    this.saveProfile();
+    this.refreshResearch(true);
+    this.save();
+    this.hud.celebrate(upgradeNode(id).name, `${upgradeNode(id).blurb}`, false);
   }
 
   /** The ratings popover: after reviews, at night, and on a new game or load. */
@@ -884,6 +906,7 @@ export class Game {
     this.researchKey = key;
     this.sim.appealUpgrades();
     this.hud.setResearch(r.points, this.sim.researchNodes);
+    this.hud.refreshUpgrades();
     this.updateLocks();
   }
 
@@ -1059,7 +1082,7 @@ export class Game {
     const out = new Map<number, RoomMark>();
     if (!this.sim.hosting || room.parentId !== undefined || !this.sim.hasVacancy(room)) return out;
     for (const o of this.sim.neighboursOf(room, g.id)) {
-      const p = getOn(g.type, o.type);
+      const p = this.sim.getOn(g.type, o.type);
       if (!p || o.roomId === room.id) continue;
       const b = this.world.building(o.roomId!);
       const had = out.get(o.roomId!);
@@ -1724,9 +1747,12 @@ export class Game {
     this.coach.finish();
     const scenario = 'scenario' in choice ? SCENARIOS.find((x) => x.id === choice.scenario) : undefined;
     const island = scenario ? scenario.island : SANDBOX_ISLAND;
+    this.keepDesigns();
     const fresh = World.onIsland(islandLayout(island), scenario ? scenario.startMoney : 50000);
     if (scenario?.prebuilt) applyPrebuilt(fresh, scenario.prebuilt);
     fresh.placeWelcomeCenter();
+    // Your designs come along (Pass 20); they go in first, so an old resort's rooms find theirs.
+    fresh.carryDesigns(this.profile.designs);
     this.world.restore(fresh.snapshot());
     this.view.frameStart();
     this.sim.reset();
@@ -1734,6 +1760,9 @@ export class Game {
     this.eventCard.hide();
     this.weatherView.setSky(this.sim.sky, true);
     this.sim.progression = !!scenario;
+    this.sim.brought = tidyPicks(choice.bring ?? [], this.sim.hasUpgrade);
+    this.profile.brought = [...this.sim.brought];
+    this.saveProfile();
     this.sim.startScenario(scenario ? scenario.id : null);
     this.world.ensureDesigns();
     this.attachCampaign();
@@ -1849,9 +1878,17 @@ export class Game {
     this.coach.update();
   }
 
+  /** Your room designs are yours, not the resort's: the profile keeps them for the next one. */
+  private keepDesigns(): void {
+    if (!this.world.designs.length || JSON.stringify(this.world.designs) === JSON.stringify(this.profile.designs)) return;
+    this.profile.designs = structuredClone(this.world.designs);
+    this.saveProfile();
+  }
+
   /** Autosave; `backup` first keeps the previous save as the day's restore point. */
   private save(backup = false): void {
     this.sinceSave = 0;
+    this.keepDesigns();
     writeSave({ world: this.world.snapshot(), sim: this.sim.snapshot() }, backup);
     // Research points trickle in while you play.
     if (this.profile.xp !== this.savedXp) {
@@ -2362,7 +2399,7 @@ export class Game {
     this.hud.setDesigns(
       w.designs.map((d) => {
         const kind = lodgeOf(d);
-        const gate = this.sim.buildGate(kind);
+        const gate = w.designGate(d);
         const cost = designCost(d);
         return {
           id: d.id,

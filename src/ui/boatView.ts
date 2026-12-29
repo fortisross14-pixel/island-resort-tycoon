@@ -1,7 +1,7 @@
 import { HEARTS_MAX, MOOD_OF, MOOD_WORDS, THANKS, boatDef, boatParties, canPay, type BoatDef, type BoatTrip, type BoatWish } from '../sim/boats';
 import { PLURAL, TYPES } from '../sim/fit';
 import type { Wish } from '../sim/match';
-import { GUEST_TYPES, type GuestType, type Sim } from '../sim/sim';
+import { LOYAL_PARTIES, GUEST_TYPES, type GuestType, type Sim } from '../sim/sim';
 
 /** The words and cards for hearts and special boats (Pass 18). */
 
@@ -74,11 +74,13 @@ export function wayHtml(sim: Sim): string {
     })
     .join('');
   const hearts = TYPES.filter((t) => sim.harbour.hearts[t]).map((t) => `<span class="heart" title="${GUEST_TYPES[t].name} hearts (most you can keep: ${HEARTS_MAX})">${GUEST_ICONS[t]} ${sim.harbour.hearts[t]}</span>`);
-  return `<span class="way-next"><b>Next:</b> ${next.length ? next.map((t) => `${GUEST_ICONS[t]} ${GUEST_TYPES[t].name}`).join(' · ') : 'no more this month'}</span>${boats}<span class="way-hearts"><b>♥</b> ${hearts.length ? hearts.join('') : 'none yet'}</span>`;
+  const loyal = sim.favourite ? `<span class="way-boat">💌 <b>Loyalty Card:</b> ${LOYAL_PARTIES} more ${PLURAL[sim.favourite].replace(/^(?!VIP)./, (c) => c.toLowerCase())} each month</span>` : '';
+  return `<span class="way-next"><b>Next:</b> ${next.length ? next.map((t) => `${GUEST_ICONS[t]} ${GUEST_TYPES[t].name}`).join(' · ') : 'no more this month'}</span>${boats}${loyal}<span class="way-hearts"><b>♥</b> ${hearts.length ? hearts.join('') : 'none yet'}</span>`;
 }
 
 /** Who gets on with whom, for "What guests want". */
-export function neighbourGuide(): string {
+export function neighbourGuide(sim: Sim): string {
+  if (sim.upgraded('betterBeds')) return '<p><b>Neighbours:</b> with your Soundproof Rooms, nobody minds who is next door. The same kind side by side is still best.</p>';
   const of = (m: string) => TYPES.filter((t) => MOOD_OF[t] === m).map((t) => PLURAL[t].replace(/^(?!VIP)./, (c) => c.toLowerCase())).join(', ');
   return `<p><b>Neighbours:</b> ${MOOD_WORDS.calm} (${of('calm')}) and ${MOOD_WORDS.lively.toLowerCase()} guests (${of('lively')}) clash. The same kind side by side is best. ${of('private')} want nobody next door. ${of('easy').replace(/^./, (c) => c.toUpperCase())} get on with everyone.</p>`;
 }

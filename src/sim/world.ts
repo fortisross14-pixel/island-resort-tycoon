@@ -319,6 +319,8 @@ export class World {
   designs: RoomDesign[] = [];
   /** Extra rule from outside the map, e.g. research unlocks (set by the Sim). */
   gate: ((kind: BuildingKind) => Result) | null = null;
+  /** The same for a design's furniture: one from another resort may hold things you can't have here. */
+  furnitureGate: ((d: RoomDesign) => Result) | null = null;
   private listeners = new Set<() => void>();
   private moneyListeners = new Set<() => void>();
 
@@ -1000,7 +1002,7 @@ export class World {
   canPlaceFree(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building, design?: number): Result {
     const drawn = this.design(design);
     if (drawn) kind = lodgeOf(drawn);
-    const gate = moving ? null : this.gate?.(kind);
+    const gate = moving ? null : drawn ? this.designGate(drawn) : this.gate?.(kind);
     if (gate && !gate.ok) return gate;
     const def = BUILDINGS[kind];
     const r = this.freeRect(kind, cx, cy, a, moving?.plot);
@@ -1670,9 +1672,24 @@ export class World {
       const cls = LODGES.indexOf(b.kind) + 1;
       if (!cls || b.design) continue;
       const d = startingDesigns()[cls - 1];
-      b.design = { ...builtFrom(d), cost: BUILDINGS[b.kind].cost, v: this.design(d.id) ? 1 : 0 };
+      // A design you've changed since is newer than these rooms.
+      const yours = this.design(d.id);
+      b.design = { ...builtFrom(d), cost: BUILDINGS[b.kind].cost, v: yours && sameLayout(yours, d) ? yours.v : 0 };
     }
     this.emit();
+  }
+
+  /** Why a design can't go up here: its class, or what's in it. */
+  designGate(d: RoomDesign): Result {
+    const kind = this.gate?.(lodgeOf(d));
+    return kind && !kind.ok ? kind : (this.furnitureGate?.(d) ?? OK);
+  }
+
+  /** Your designs from the resort before, for a new one (Pass 20). Their rooms stayed behind. */
+  carryDesigns(from: readonly RoomDesign[]): void {
+    if (!from.length) return;
+    // Ids 1 to 4 stand for the four classes; the rest get fresh ones, as ids are never reused.
+    this.designs = structuredClone(from.slice(0, MAX_DESIGNS)).map((d) => ({ ...d, v: 1, id: d.id < DESIGN_IDS ? d.id : this.nextId++ + DESIGN_IDS }));
   }
 
   /** Save a design: a new one, or a change that rooms already built don't get by themselves. */
@@ -1736,7 +1753,7 @@ export class World {
     const d = this.design(b?.design?.id);
     if (!b || !d || !this.outdated(b)) return fail('Already up to date');
     const kind = lodgeOf(d);
-    const gate = kind === b.kind ? null : this.gate?.(kind);
+    const gate = kind === b.kind ? null : this.designGate(d);
     if (gate && !gate.ok) return gate;
     const cost = this.updateCost(b);
     if (cost > 0 && this.money < cost) return fail('Not enough coins');

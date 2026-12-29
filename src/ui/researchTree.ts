@@ -1,3 +1,4 @@
+import { isUpgrade } from '../sim/upgrades';
 import { BRANCHES, BRANCH_LIST, NODES, type Branch, type NodeStatus, type ResearchNode } from '../sim/research';
 
 /**
@@ -82,7 +83,7 @@ export function treeHtml(rows: Row[], branch: Branch): string {
             ? `<span class="state go">${node.cost} XP</span>`
             : `<span class="state">🔒 ${other.length ? `${other.map((m) => m.name).join(', ')} (${BRANCHES[other[0].branch]})` : missing.length || !status.reason.includes('★') ? `${node.cost} XP` : status.reason.replace('Needs a ', '')}</span>`;
       const why = status.state === 'locked' ? ` ${status.reason}.` : '';
-      return `<button class="topic ${status.state} b-${node.branch}" data-node="${node.id}" ${status.state === 'done' ? 'disabled' : ''} aria-label="${node.name}: ${node.blurb}.${why}" title="${why.trim()}" style="left:${x(s.col)}px;top:${y(s.row)}px"><b>${node.name}</b><small>${node.blurb}</small>${foot}</button>`;
+      return `<button class="topic ${status.state} b-${node.branch}" data-node="${node.id}" ${status.state === 'done' ? 'disabled' : ''} aria-label="${node.name}: ${node.blurb}.${why}" title="${why.trim()}" style="left:${x(s.col)}px;top:${y(s.row)}px"><b>${node.name}</b><small>${node.blurb}</small>${isUpgrade(node.id) ? `<span class="rt-foot">${foot}<em>Upgrade</em></span>` : foot}</button>`;
     })
     .join('');
   const [w, h] = [cols * (W + GX) - GX, n * (H + GY) - GY];

@@ -1,6 +1,9 @@
 import { ISLANDS, islandDef, islandMap, type IslandDef } from '../sim/islands';
 import { FIRST_XP, REPEAT_XP, type Profile } from '../sim/profile';
 import { NODES, type Branch } from '../sim/research';
+import { UPGRADES, UPGRADE_SLOTS, upgradeNode } from '../sim/upgrades';
+import { isStarter } from '../sim/designs';
+import { pickHtml, placesText } from './upgradeView';
 import { tabsHtml, treeHtml } from './researchTree';
 import { ARCHIPELAGOS, archipelagoOf, pointsToOpen } from '../sim/archipelago';
 import { BUILDINGS } from '../sim/buildings';
@@ -100,8 +103,10 @@ export class HomeScreen {
   private island = ISLANDS[0].id;
   private canContinue = false;
   private maps = new Map<string, string>();
-  /** The mission whose details are open, or null. */
+  /** The mission (or 'sandbox') whose details are open, or null. */
   private detail: string | null = null;
+  /** The upgrades chosen for it. */
+  private picks: string[] = [];
   /** Install steps open (browsers without a prompt). */
   private howToInstall = false;
 
@@ -138,8 +143,11 @@ export class HomeScreen {
       const card = t.closest<HTMLElement>('[data-mission]');
       if (card) {
         this.detail = card.dataset.mission!;
+        this.picks = this.profile.suggested();
         return this.render();
       }
+      const up = t.closest<HTMLElement>('[data-pick]');
+      if (up) return this.togglePick(up);
       const v = t.closest<HTMLElement>('[data-view]');
       if (v) {
         this.view = v.dataset.view as 'islands' | 'research';
@@ -156,13 +164,18 @@ export class HomeScreen {
         const guide = this.sheet.querySelector<HTMLInputElement>('[data-tutorial]');
         this.detail = null;
         this.hide();
-        return this.h.onPlay({ scenario: play.dataset.playMission!, tutorial: !!guide?.checked });
+        return this.h.onPlay({ scenario: play.dataset.playMission!, tutorial: !!guide?.checked, bring: this.picks });
       }
       if (t.closest('[data-challenge]')) return this.h.onChallenge();
       if (t.closest('[data-sandbox]')) {
+        this.detail = 'sandbox';
+        this.picks = this.profile.suggested(true);
+        return this.render();
+      }
+      if (t.closest('[data-play-sandbox]')) {
         this.detail = null;
         this.hide();
-        return this.h.onPlay({ sandbox: true });
+        return this.h.onPlay({ sandbox: true, bring: this.picks });
       }
       if (t.closest('[data-continue]')) {
         this.hide();
@@ -294,6 +307,44 @@ export class HomeScreen {
       </section>`;
   }
 
+  /** Take an upgrade or leave it; the sheet stays as it is around it. */
+  private togglePick(b: HTMLElement): void {
+    const id = b.dataset.pick!;
+    const on = !this.picks.includes(id);
+    const places = this.sheet.querySelector<HTMLElement>('[data-places]')!;
+    if (on && this.picks.length >= UPGRADE_SLOTS) {
+      places.textContent = 'Three at most: leave one first';
+      places.classList.remove('full');
+      void places.offsetWidth;
+      places.classList.add('full');
+      return;
+    }
+    this.picks = on ? [...this.picks, id] : this.picks.filter((x) => x !== id);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    places.classList.remove('full');
+    places.textContent = placesText(this.picks.length);
+    this.sheet.querySelector('[data-with]')!.textContent = this.withText();
+  }
+
+  private withText(): string {
+    const names = this.picks.map((id) => upgradeNode(id).name);
+    return names.length ? `with ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}` : 'without upgrades';
+  }
+
+  /** The right side of the sheet: what comes along. */
+  private bringHtml(sandbox: boolean): string {
+    const mine = UPGRADES.map((u) => u.id).filter((id) => sandbox || this.profile.research.done.has(id));
+    const none = '<p class="up-none">Some research topics are upgrades: you’ll bring up to three to each resort.</p>';
+    const own = this.profile.designs.filter((d) => !isStarter(d)).length;
+    return `<div class="m-bring ${mine.length ? '' : 'none'}">${mine.length ? pickHtml(mine, this.picks, UPGRADES.length) : none}${own ? `<p class="up-none">🛏️ Your room designs come along too</p>` : ''}</div>`;
+  }
+
+  private goHtml(attr: string): string {
+    const any = this.detail === 'sandbox' || UPGRADES.some((u) => this.profile.research.done.has(u.id));
+    return `<button class="go" ${attr}>Play${any ? `<small data-with>${this.withText()}</small>` : ''}</button>`;
+  }
+
   private medalRow(id: string): string {
     const p = this.profile;
     return MEDALS.map((t) => `<span class="m ${p.hasMedal(id, t) ? 'won' : ''}" title="${MEDAL_NAMES[t]}">${MEDAL_ICON[t]}</span>`).join('');
@@ -311,6 +362,13 @@ export class HomeScreen {
         <ol class="steps">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>
       </section></div>`;
     }
+    if (this.detail === 'sandbox')
+      return `<div class="m-backdrop"><section class="m-sheet wide" role="dialog" aria-label="Sandbox">
+        <button class="x" data-close-sheet aria-label="Close">✕</button>
+        <h2>Sandbox</h2>
+        <div class="m-cols one"><div class="m-about"><p>Every building, 50,000 coins and no medals. A good place to try any upgrade before you research it.</p></div>${this.bringHtml(true)}</div>
+        <div class="m-go">${this.goHtml('data-play-sandbox')}</div>
+      </section></div>`;
     const m = this.detail ? SCENARIOS.find((x) => x.id === this.detail) : undefined;
     if (!m) return '';
     const p = this.profile;
@@ -328,18 +386,18 @@ export class HomeScreen {
       const xp = won ? `${REPEAT_XP[t]} XP again` : `${FIRST_XP[t]} XP`;
       return `<li class="${won ? 'won' : ''}"><span class="mi">${MEDAL_ICON[t]}</span><span>${m.medals[t].map((g) => g.label).join('<br>')}</span><small>${won ? '✓ ' : ''}${xp}</small></li>`;
     }).join('');
-    return `<div class="m-backdrop"><section class="m-sheet" role="dialog" aria-label="${m.name}">
+    return `<div class="m-backdrop"><section class="m-sheet wide" role="dialog" aria-label="${m.name}">
       <button class="x" data-close-sheet aria-label="Close">✕</button>
       <h2>${m.name}</h2>
       <p class="m-meta"><em class="lvl ${m.level}">${LEVELS[m.level]}</em><span>${islandDef(m.island).name}</span><span>${duration(m.days)}</span><span>${m.startMoney.toLocaleString('en-US')} coins</span></p>
-      <p>${m.blurb}</p>
+      <div class="m-cols"><div class="m-about"><p>${m.blurb}</p>
       ${extras.length ? `<p class="chips">${extras.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
       <ul class="goals">${goals}</ul>
-      ${gift ? `<p class="gift">🎁 First medal: <b>${gift.name}</b> research ${p.best(m.id) ? '✓' : 'for free'}</p>` : ''}
+      ${gift ? `<p class="gift">🎁 First medal: <b>${gift.name}</b> research ${p.best(m.id) ? '✓' : 'for free'}</p>` : ''}</div>${st.open ? this.bringHtml(false) : ''}</div>
       ${
         st.open
-          ? `<label class="guide"><input type="checkbox" data-tutorial ${this.guide ? 'checked' : ''} /> Show me how to play</label>
-             <button class="go" data-play-mission="${m.id}">Play</button>`
+          ? `<div class="m-go"><label class="guide"><input type="checkbox" data-tutorial ${this.guide ? 'checked' : ''} /> Show me how to play</label>
+             ${this.goHtml(`data-play-mission="${m.id}"`)}</div>`
           : `<p class="lock">🔒 ${st.reason}</p>`
       }
     </section></div>`;
@@ -349,6 +407,6 @@ export class HomeScreen {
 
   private researchHtml(): string {
     const nodes = this.profile.nodes;
-    return `<p class="muted research-note">Counts for every resort. Medals earn the most XP.</p>${tabsHtml(nodes, this.branch)}${treeHtml(nodes, this.branch)}`;
+    return `<p class="muted research-note">Counts for every resort. Topics marked Upgrade are different: you bring three. Medals earn the most XP.</p>${tabsHtml(nodes, this.branch)}${treeHtml(nodes, this.branch)}`;
   }
 }

@@ -150,7 +150,7 @@ export const LESSONS: Lesson[] = [
       { text: 'Open the Room designer', why: 'Design a room once, then build it as often as you like.', target: [dock('build'), cat('rooms'), card('Room designer')], done: (s) => s.designer },
       { text: 'Add a piece of furniture', why: 'Pick one and tap a free tile. Space, a bathroom and comfort raise the class.', target: [dock('build'), cat('rooms'), card('Room designer'), '.des [data-tab="items"]'], done: (s, from) => s.edited || s.designs > from.designs },
       { text: 'Save your design', why: 'Set its name and price here too. Designing is free: you pay when you build.', target: [dock('build'), cat('rooms'), card('Room designer'), '.des [data-save]'], done: (s, from) => s.designs > from.designs },
-      { text: 'Close the designer', why: 'Your designs are the first cards in Rooms, and in the Main Building too.', target: ['.des [data-close]'], done: (s) => !s.designer },
+      { text: 'Close the designer', why: 'They’re the first cards in Rooms, and in the Main Building. They come to new resorts too.', target: ['.des [data-close]'], done: (s) => !s.designer },
       { text: 'Tap a building with an orange arrow', why: 'It has the older version. Update it for the difference in price, or leave it.', done: (s) => s.older === 0, next: true, when: (s) => s.older > 0 },
       { text: 'Build a room from one of your designs', why: 'Want a second version? “Copy as a new design” keeps the first one.', target: [dock('build'), cat('rooms')], done: (s, from) => s.rooms > from.rooms, next: true },
     ],

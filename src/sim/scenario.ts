@@ -236,7 +236,7 @@ export const SCENARIOS: ScenarioDef[] = [
     island: 'twinPalms',
     level: 'intermediate',
     blurb: 'One big building you design yourself. Draw its walls, then add a front desk, bedrooms, restaurants and a buffet.',
-    startMoney: 36000,
+    startMoney: 40000,
     days: 42,
     kitTopics: ['ensuite', 'restaurants'],
     gift: 'roomComforts',

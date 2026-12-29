@@ -86,7 +86,7 @@ export interface Harbour {
   trips: BoatTrip[];
   /** Next month's, once chosen. */
   booked: string[];
-  /** The three to choose from, and the month they were drawn for. */
+  /** The ones to choose from, and the month they were drawn for. */
   offers: string[];
   offersFor: number;
   dice: number;
@@ -104,14 +104,16 @@ export const boatKnown = (b: BoatDef, stars: number, has: (k: BuildingKind) => b
  * The free boat and two others. One of the two can be paid for if any can, so there's a choice to
  * make; the other may be something to save up for.
  */
-export function drawOffers(h: Harbour, stars: number, has: (k: BuildingKind) => boolean, roll: () => number, wanted?: string): string[] {
+export function drawOffers(h: Harbour, stars: number, has: (k: BuildingKind) => boolean, roll: () => number, wanted?: string, extra = false): string[] {
   const known = BOATS.filter((b) => Object.keys(b.cost).length && boatKnown(b, stars, has));
   const fresh = known.filter((b) => !h.offers.includes(b.id));
   const take = (from: BoatDef[]) => from[Math.floor(roll() * from.length)];
   const first = take(known.filter((b) => canPay(b.cost, h.hearts))) ?? take(fresh.length ? fresh : known);
   const rest = (list: BoatDef[]) => list.filter((b) => b !== first);
   const second = take(rest(fresh)) ?? take(rest(known));
-  const ids = [BOATS[0], first, second].filter(Boolean).map((b) => b.id);
+  // Travel Brochures: a fourth boat to choose from (Pass 20).
+  const fourth = (list: BoatDef[]) => take(rest(list).filter((b) => b !== second));
+  const ids = [BOATS[0], first, second, extra ? (fourth(fresh) ?? fourth(known)) : undefined].filter(Boolean).map((b) => b!.id);
   // The boat your season is about always asks to come (Pass 19).
   if (wanted && !ids.includes(wanted)) ids.splice(Math.min(2, ids.length), 1, wanted);
   return ids;

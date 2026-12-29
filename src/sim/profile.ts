@@ -1,4 +1,6 @@
 import { NODES, Research, type NodeStatus, type ResearchNode } from './research';
+import type { RoomDesign } from './designs';
+import { suggestPicks } from './upgrades';
 import { MEDALS, MEDAL_POINTS, SCENARIOS, type MedalTier, type ScenarioDef } from './scenario';
 import { ARCHIPELAGOS, archipelagoOf, pointsToOpen } from './archipelago';
 
@@ -28,6 +30,10 @@ export interface ProfileData {
   medals: Record<string, MedalTier[]>;
   /** Times each mission was finished. */
   finished: Record<string, number>;
+  /** Your room designs, for the next resort (Pass 20). */
+  designs?: RoomDesign[];
+  /** The upgrades you brought last time. */
+  brought?: string[];
 }
 
 export function emptyProfile(): ProfileData {
@@ -42,6 +48,8 @@ export class Profile {
   earned = 0;
   medals: Record<string, MedalTier[]> = {};
   finished: Record<string, number> = {};
+  designs: RoomDesign[] = [];
+  brought: string[] = [];
 
   constructor(data: ProfileData = emptyProfile()) {
     this.load(data);
@@ -56,6 +64,8 @@ export class Profile {
     this.earned = d.earned;
     this.medals = structuredClone(d.medals);
     this.finished = { ...d.finished };
+    this.designs = structuredClone(d.designs ?? []);
+    this.brought = [...(d.brought ?? [])];
     // Gifts came with Pass 10: medals won before then count too.
     for (const s of SCENARIOS) if (s.gift && this.medals[s.id]?.length) this.research.done.add(s.gift);
   }
@@ -68,7 +78,14 @@ export class Profile {
       research: [...this.research.done],
       medals: structuredClone(this.medals),
       finished: { ...this.finished },
+      designs: structuredClone(this.designs),
+      brought: [...this.brought],
     };
+  }
+
+  /** What to bring next, before you change it; the sandbox lends you every upgrade. */
+  suggested(sandbox = false): string[] {
+    return suggestPicks(this.brought, (id) => sandbox || this.research.done.has(id));
   }
 
   private addXp(n: number): void {
