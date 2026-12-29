@@ -1830,7 +1830,7 @@ export class Sim {
     return { ok: true };
   }
 
-  /** Sign-ups two hours before each slot, departures at the start. */
+  /** Sign-ups some time before each slot (SIGNUP_LEAD), departures at the start. */
   private stepActivities(): void {
     for (const slot of SLOTS) {
       const start = SLOT_START[slot];

@@ -254,7 +254,7 @@ campaign map with shared research ties the missions together.
    carry landmarks (viewpoints, ruins, a waterfall; turtles, dolphins, coral, mangroves).
    Routes are drawn from the hub's panel; their quality comes from the landmarks passed, the
    scenery and the length. The Plan tab sets which hubs run in each slot, every day. Guests sign
-   up 90 minutes before by interest, boredom, price and quality, meet at the hub, go out (boats
+   up 90 minutes before (three hours for afternoon and evening since Pass 22) by interest, boredom, price and quality, meet at the hub, go out (boats
    and hikers move along the route), pay per person, and judge the trip for the Activities
    rating; a trip counts three times as much as a stroll. The Dive Shop and Marina stay
    walk-in venues for now.
@@ -597,3 +597,24 @@ Step 4 of the loop plan: the same island plays differently with other picks.
 - Fixed: on a phone, the Research panel was wider than the screen.
 
 Next: regulars, guests you know by name.
+
+## Pass 21 — Regulars ✅
+
+Step 5 of the loop plan: a reason to come back, and guests you know by name.
+
+- **Meeting one** (`src/sim/regulars.ts`): once a season, a guest you placed yourself who leaves delighted (80 or more) becomes a regular. You can know twelve.
+- **Five kinds,** each asking for one thing and giving one back: a travel writer's review counts five times, a social butterfly brings friends, a big spender tips, a sea captain gets you a boat for no hearts, a food lover gives hearts.
+- **Inviting:** one a month, in the monthly report, for 10 XP or for free when they write. So XP has a use after research.
+- **They belong to the player,** not to a resort: the Regulars tab on the home screen shows them all, and any resort can invite them.
+- **Before you check them in,** a ✓ marks the rooms that give them what they ask for.
+- Pleasing a regular can be a season's goal.
+
+## Pass 22 — Every medal can be won, and a fifth lesson ✅
+
+Step 6, the last of the loop plan.
+
+- **Trips count now.** Only about one guest in ten got on a trip, half of those who signed up missed it, and strolls drowned out the rest, so Activities stuck below ★2.8. Now a guest who took a trip rates that trip; nobody signs up for one they can't walk to in time or won't be here for; and nobody goes home in the middle of one. Sign-ups for the afternoon and evening open three hours before.
+- **Targets follow measured play,** now that the ferry doesn't grow by itself. Most ratings came down 0.1–0.7, profit and activity takings came down more, and two guest counts went up (60 families, 90 couples). New Paint starts with 17,000 coins.
+- **Checked for good:** a keen scripted player (`tests/keen.ts`) plays all 16 missions. Bronze and silver can be won without extra research, gold with research and three upgrades, each within four runs of luck.
+- **Seasons and regulars,** a fifth lesson: season goal, hearts, boats, the ✓, regulars and upgrades. The other lessons gave it their boats and hearts, and Happy guests now mentions trips.
+- **Watch in real play:** the scripted player never builds for Stylists, Happy Hour or Brochures, and tests can't tell whether a mission is fun.

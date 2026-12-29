@@ -194,7 +194,7 @@ export class Game {
   private eventCard: EventCard;
   private planRefresh = 0;
   private coach!: Coach;
-  private coachCounts = { arrivals: 0, checkIns: 0, nights: 0 };
+  private coachCounts = { arrivals: 0, checkIns: 0, nights: 0, hearts: 0, boats: 0 };
   /** The speed to go back to after a lesson. */
   private coachSpeed: Speed = 1;
   /** The arrival card being placed (dragged, or tapped then a room tapped). */
@@ -799,6 +799,7 @@ export class Game {
     if (e.type === 'ferryDocked' && e.guests > 0) this.coachCounts.arrivals++;
     if (e.type === 'checkedIn') this.coachCounts.checkIns++;
     if (e.type === 'night') this.coachCounts.nights++;
+    if (e.type === 'heart') this.coachCounts.hearts++;
     switch (e.type) {
       case 'ferryArriving':
         this.sfx.play('horn');
@@ -1006,7 +1007,7 @@ export class Game {
   private startDay(boats: string[] = [], regular: number | null = null): void {
     // A sea captain's gift goes to the boat that costs most.
     const cost = (id: string) => Object.values(boatDef(id)?.cost ?? {}).reduce((a, b) => a + b, 0);
-    for (const id of [...boats].sort((a, b) => cost(b) - cost(a))) this.sim.bookBoat(id);
+    for (const id of [...boats].sort((a, b) => cost(b) - cost(a))) if (this.sim.bookBoat(id).ok) this.coachCounts.boats++;
     if (regular !== null && this.sim.invite(regular).ok) this.saveProfile();
     this.report.hide();
     this.sim.startDay();

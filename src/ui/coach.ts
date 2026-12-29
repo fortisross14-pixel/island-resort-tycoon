@@ -1,7 +1,7 @@
 import { KEYS, store } from '../store';
 
 /**
- * The guide: four short lessons that follow what the player actually does. Each step is one
+ * The guide: five short lessons that follow what the player actually does. Each step is one
  * instruction and one line on why it matters, and the control it needs pulses, one tap at a time.
  * The first lesson runs with a first game; each lesson offers the next, and all of them can be
  * started from the menu in any resort. Skipping is always one tap.
@@ -28,6 +28,9 @@ export interface CoachState {
   designs: number;
   /** Rooms that still have an older version of their design. */
   older: number;
+  /** Hearts won since the page opened, and special boats booked. */
+  hearts: number;
+  boats: number;
   /** What is on screen. */
   tab: string;
   view: string;
@@ -58,7 +61,7 @@ export interface Step {
   when?: (s: CoachState) => boolean;
 }
 
-export type LessonId = 'first' | 'happy' | 'business' | 'design';
+export type LessonId = 'first' | 'happy' | 'business' | 'seasons' | 'design';
 export interface Lesson {
   id: LessonId;
   name: string;
@@ -116,30 +119,43 @@ export const LESSONS: Lesson[] = [
   {
     id: 'happy',
     name: 'Happy guests',
-    about: 'Room fit, prices, neighbours, hearts and ratings',
+    about: 'Room fit, prices, neighbours, trips and ratings',
     steps: [
       { text: 'Tap one of your room buildings', why: 'Its panel says who it suits, and what would make it better.', done: (s) => s.roomPanel, when: (s) => s.rooms > 0 },
       { text: 'Choose its price a night', why: 'A higher price earns more, but guests like good value.', target: ['.panel .prices'], done: (s, from) => s.prices !== from.prices, next: true, when: (s) => s.rooms > 0 },
       { text: 'See what guests want', why: 'Each kind of guest has a budget, a room class and wishes of its own.', target: [dock('guests'), '[data-guide]'], done: (s) => s.wants },
       { text: 'Think about the neighbours', why: 'Calm and lively guests clash next door. Put the same kind together: the map shows how they’d feel.', next: true },
-      { text: 'Earn hearts with your own check-ins', why: 'Give a party a great room yourself. If they leave happy, you get a heart. Auto earns none.', next: true },
       { text: 'Tap the star to see your ratings', why: 'Reviews set them, and a good rating brings more guests.', target: ['[data-ratings]'], done: (s) => s.ratings },
       { text: 'Place two decorations near a room', why: 'A prettier spot suits guests better, and you can charge more there.', target: [dock('build'), cat('decor'), card('Palm Tree')], done: (s, from) => s.decor - from.decor >= 2 },
       { text: 'Give them something to do', why: 'Tap ⓘ on a card to read about it. Save up if it costs too much now.', target: [dock('build'), cat('fun')], done: (s, from) => s.fun > from.fun, next: true },
+      { text: 'Offer a trip when you can', why: 'Like yoga or a jungle hike. Plan it in Business, with a guide. Guests rate the trip they took.', target: [dock('plan'), view('plan')], next: true },
     ],
   },
   {
     id: 'business',
     name: 'Run the business',
-    about: 'Money, boats, staff, research and goals',
+    about: 'Money, staff, research and goals',
     steps: [
       { text: 'Open Business, then Finances', why: 'It shows what earns money and what costs it.', target: [dock('plan'), view('finances')], done: (s) => s.tab === 'plan' && s.view === 'finances' },
       { text: 'Look at your staff in People', why: 'Maintenance cleans and repairs, operations run activities, security are lifeguards.', target: [dock('plan'), view('people')], done: (s) => s.tab === 'plan' && s.view === 'people' },
-      { text: 'Choose your boats with a plan', why: 'The monthly report offers three. Hearts pay for the best ones, and most of them ask for something.', next: true },
       { text: 'Hire only when you need to', why: 'Wages are paid every month. More rooms need more maintenance.', next: true },
       { text: 'Open Research', why: 'Topics unlock new buildings and better rooms.', target: [dock('plan'), view('research')], done: (s) => s.tab === 'plan' && s.view === 'research', when: (s) => s.hasResearch },
       { text: 'Spend XP on a topic', why: 'Medals pay the most XP. Not enough yet? Come back later.', done: (s, from) => s.topics > from.topics, next: true, when: (s) => s.hasResearch },
       { text: 'Check your goals', why: 'You pick one for each season of three months. Medals open new islands.', target: [dock('goals')], done: (s) => s.goals, when: (s) => s.hasGoals },
+    ],
+  },
+  {
+    id: 'seasons',
+    name: 'Seasons and regulars',
+    about: 'Hearts, boats, season goals and guests you know by name',
+    steps: [
+      { text: 'Look at your season goal', why: 'A season is three months. You choose its goal, and reaching it earns XP for research.', target: [dock('goals')], done: (s) => s.goals, when: (s) => s.hasGoals },
+      { text: 'Earn a heart: check a party in yourself', why: 'Give them a great room. If they leave happy, you get a heart. Auto earns none.', target: [dock('guests')], done: (s, from) => s.hearts > from.hearts, next: true },
+      { text: 'Book a boat in the monthly report', why: 'Hearts pay for the best ones. Most ask for something, and thank you with coins and hearts.', target: ['[data-play]'], done: (s, from) => s.boats > from.boats, next: true },
+      { text: 'Look for the ✓ while you drag a guest', why: 'It marks the rooms that give a boat’s guests, or a regular, what they asked for.', next: true },
+      { text: 'Make a regular', why: 'Once a season, a guest you delight becomes one. Each asks for one thing and gives one back.', next: true },
+      { text: 'Invite your regulars to any resort', why: 'It costs 10 XP, or nothing when they write to you. Meet them all on the home screen.', next: true },
+      { text: 'Bring three upgrades to a new resort', why: 'Pick them on the mission’s card to suit its goals. That’s how most golds are won.', next: true, when: (s) => s.hasResearch },
     ],
   },
   {

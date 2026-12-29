@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LESSONS, nextStep, type CoachState } from '../src/ui/coach';
 
 const start: CoachState = {
-  paths: 4, rooms: 0, hotel: 0, food: 0, fun: 0, decor: 0, arrivals: 0, checkIns: 0, night: false, nights: 0, topics: 0, prices: '', designs: 4, older: 0,
+  paths: 4, rooms: 0, hotel: 0, food: 0, fun: 0, decor: 0, arrivals: 0, checkIns: 0, night: false, nights: 0, topics: 0, prices: '', designs: 4, older: 0, hearts: 0, boats: 0,
   tab: 'none', view: 'plan', ratings: false, wants: false, goals: false, roomPanel: false, designer: false, edited: false, editor: false, hasResearch: true, hasGoals: true,
 };
 const steps = (id: string) => LESSONS.find((l) => l.id === id)!.steps;
@@ -44,5 +44,16 @@ describe('the guide', () => {
     const at = l.findIndex((x) => x.text.startsWith('Place two decorations'));
     expect(nextStep(l, at, had, had)).toBe(at);
     expect(nextStep(l, at, { ...had, decor: 11 }, had)).toBe(at + 1);
+  });
+
+  it('the seasons lesson follows hearts and boats', () => {
+    const l = steps('seasons');
+    const at = (s: Partial<CoachState>, i = 0) => nextStep(l, i, { ...start, ...s }, start);
+    expect(at({})).toBe(0);
+    expect(at({ goals: true })).toBe(1);
+    expect(at({ hearts: 1 }, 1)).toBe(2);
+    expect(at({ boats: 1 }, 2)).toBe(3);
+    // The sandbox lends every upgrade, so there's nothing to bring.
+    expect(nextStep(l, l.length - 1, { ...start, hasResearch: false }, start)).toBe(l.length);
   });
 });
