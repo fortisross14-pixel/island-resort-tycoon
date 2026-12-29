@@ -59,9 +59,9 @@ function playHotel(id: string, seed = 1) {
   w.placeWelcomeCenter();
   const sim = new Sim(w);
   sim.living = true;
+  sim.hosting = true;
   sim.startLife(seed);
   sim.progression = true;
-  sim.autoCheckIn = true;
   sim.pauseAtNight = true;
   sim.startScenario(id);
   for (const t of ['standardRooms', 'pool', 'giftShop']) sim.research.done.add(t);
@@ -99,7 +99,10 @@ function playHotel(id: string, seed = 1) {
       bot.nightly(sim.night);
       grow();
       sim.startDay();
-    } else sim.step();
+    } else {
+      sim.step();
+      if (t % 20 === 0) bot.greet();
+    }
     if (sim.campaign!.state.finished) break;
   }
   return { medals, n, rooms: sim.campaign!.metric('mainRooms'), venues: sim.campaign!.metric('mainVenues'), lodging: sim.categoryRating('lodging'), rating: sim.rating, money: w.money, day: sim.day };
@@ -158,7 +161,7 @@ describe('Hawaii with the simple bot', () => {
   for (const id of ['aloha', 'festival', 'stormWatch'])
     it(`${id} is playable`, () => {
       const def = SCENARIOS.find((s) => s.id === id)!;
-      const { log } = runPlaytest({ strategy: 'bot', days: def.days, seed: 1, mission: id });
+      const { log } = runPlaytest({ strategy: 'bot', days: def.days, seed: 1, mission: id, hosting: true });
       const last = log[log.length - 1];
       expect(log.length).toBeGreaterThan(20);
       expect(last.rating).toBeGreaterThan(2.5);

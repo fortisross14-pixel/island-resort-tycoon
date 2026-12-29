@@ -2,6 +2,7 @@ import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, routeScale, 
 import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, ratingOf } from '../sim/buildings';
 import { NEEDS, NEED_LABELS, PRICE_STEPS, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
 import { GUEST_TYPES, type Guest, type Sim, AUTO_ASSIGN_GUESTS, AUTO_MAINTENANCE_ROOMS } from '../sim/sim';
+import { berthsAt } from '../sim/boats';
 import { WELCOME_LEVELS, conditionOf, floorCostOf, floorsOf, type Building } from '../sim/world';
 import { monthYear } from '../sim/calendar';
 import { MAX_MODULES, MODULES, hasModule, modulesFor, type ModuleKind } from '../sim/modules';
@@ -316,8 +317,9 @@ export class InfoPanel {
       const short = demand > cur.parties;
       return `<dl><dt>Level</dt><dd>${cur.name} (${lvl} of ${WELCOME_LEVELS.length})</dd>
           <dt>Welcomes</dt><dd>${cur.parties} part${cur.parties === 1 ? 'y' : 'ies'} a month</dd>
+          <dt>Special boats</dt><dd>${berthsAt(lvl)} a month</dd>
           <dt>Want to come</dt><dd class="${short ? 'warn' : ''}">${demand} this month${short ? ': the rest stay home' : ''}</dd></dl>
-        ${next ? `<div class="floor-actions"><button data-upgrade class="${short ? 'urgent' : ''}">Upgrade to ${next.name} · ${next.parties} a month <span>${coin}${next.cost.toLocaleString('en-US')}</span></button></div>` : '<p class="estimate">Fully upgraded.</p>'}
+        ${next ? `<div class="floor-actions"><button data-upgrade class="${short ? 'urgent' : ''}">Upgrade to ${next.name} · ${berthsAt(lvl + 1) > berthsAt(lvl) ? `${berthsAt(lvl + 1)} special boats` : `${next.parties} a month`} <span>${coin}${next.cost.toLocaleString('en-US')}</span></button></div>` : '<p class="estimate">Fully upgraded.</p>'}
         <p class="estimate">Every party is welcomed here when they get their room.</p>
         ${opt('drinks', 'Free welcome drinks', 3)}${opt('leis', 'Flower necklaces', 2)}
         <dl><dt>Greeting team</dt><dd>${greeter ? `${greeter.name} (mornings)` : '<span class="warn">Nobody: put an Operations person on the morning greeting shift (Business, People)</span>'}</dd></dl>

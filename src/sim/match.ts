@@ -1,6 +1,7 @@
 import { BUILDINGS, type BuildingKind } from './buildings';
 import { hasModule } from './modules';
 import type { PathGraph } from './pathGraph';
+import type { GuestType } from './sim';
 import type { Building, Tile, World } from './world';
 
 /**
@@ -73,6 +74,9 @@ export interface Matchable {
   wishes: Wish[];
   /** Nightly budget; compared with the room rate when given (M5). */
   budget?: number;
+  /** Who they are, when the neighbours matter (Pass 18). */
+  type?: GuestType;
+  id?: number;
 }
 
 export function accessOf(world: World, b: Building): Tile[] {

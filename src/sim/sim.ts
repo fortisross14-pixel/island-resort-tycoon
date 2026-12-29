@@ -2,7 +2,7 @@ import { dateText, dayOfMonth, duration } from './calendar';
 import { extraPoints, lodgeOf, startingDesigns, tidyMarks, updateRooms } from './designs';
 import { HOTEL_KINDS, ITEMS, editCost, type ItemKind, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
 import { BUILDINGS } from './buildings';
-import { AUTO_PENALTY, accessOf, matchScore, roomTier, sumNotes, type Match, type Matchable, type Wish } from './match';
+import { AUTO_PENALTY, accessOf, matchScore, roomTier, sumNotes, wishMet, type Match, type MatchNote, type Matchable, type Wish } from './match';
 import {
   DECAY,
   DEFAULT_PRICE,
@@ -47,6 +47,10 @@ import {
 } from './ratings';
 import { RATING_CATEGORIES, ratingOf, type RatingCategory } from './buildings';
 import { WELCOME_LEVELS, conditionOf } from './world';
+import {
+  BOAT_AT, BOAT_PATIENCE, HEARTS_MAX, HEART_MATCH, HEART_MOOD, THANKS, berthsAt, boatDef, boatManifest, boatParties, canPay, drawOffers, freshHarbour, getOn,
+  type BoatDef, type BoatTrip, type Harbour,
+} from './boats';
 import { COVERS, GREET, caretaker, candidates, hubTask, postTask, type Candidate, type Role, type Worker } from './staff';
 import {
   GATHER_LEAD,
@@ -314,6 +318,11 @@ export interface Guest {
   /** Checked out between ferries: heads for the pier and the water taxi. */
   departing?: boolean;
   leaving: boolean;
+  /** The special boat they came on (Pass 18), and whether they got the room it asked for. */
+  boat?: string;
+  kept?: boolean;
+  /** You found them a great room yourself: they'll give a heart if they leave happy. */
+  byHand?: boolean;
   state: GuestState;
   /** World position (tile units; tile (x,y) centre = x+0.5, y+0.5). */
   x: number;
@@ -347,7 +356,10 @@ export interface Ferry {
    * Pass 8: the month's runs. The month's arrivals come on several trips spread over the
    * month (times in schedule minutes), so new parties keep turning up at the pier.
    */
-  runs?: Array<{ at: number; parties: number }>;
+  runs?: Array<{ at: number; parties: number; types?: GuestType[]; boat?: string }>;
+  /** Who is still to come ashore, when that was settled beforehand, and the special boat they're on. */
+  aboard?: GuestType[];
+  boat?: string;
   runMonth?: number;
   dockedAt?: number;
 }
@@ -371,6 +383,8 @@ export interface DayStats {
   welcome?: number;
   /** Towel and locker takings today. */
   beach?: number;
+  /** Thank-yous from special boats (Pass 18). */
+  thanks?: number;
 }
 
 /** A session in the day plan: an activity hub in a slot (Pass 4 step 3). */
@@ -418,6 +432,8 @@ export interface NightReport {
   best: string | null;
   worst: string | null;
   nextArrivals: number;
+  /** This month's special boats: how each promise went (Pass 18). */
+  boats?: BoatTrip[];
   researchPoints: number;
   /** Today's objectives and whether each was done (scenarios only). */
   objectives?: { label: string; done: boolean }[];
@@ -500,6 +516,8 @@ export interface SimSnapshot {
   today: DayStats;
   /** Weather and island events (Pass 9; older saves start fresh). */
   living?: LivingState;
+  /** Hearts and boats (Pass 18). Resorts from before start with none, and keep their ferry. */
+  harbour?: Harbour;
 }
 
 export interface LivingState {
@@ -519,7 +537,11 @@ const freshLiving = (seed: number): LivingState => ({ seed, dice: seed ^ 0x5bd1e
 
 export type SimEvent =
   | { type: 'ferryArriving' }
-  | { type: 'ferryDocked'; guests: number }
+  | { type: 'ferryDocked'; guests: number; boat?: string }
+  /** A party you placed went home happy (Pass 18). */
+  | { type: 'heart'; guestType: GuestType; have: number }
+  /** Enough of a boat's parties got what it asked for. */
+  | { type: 'promiseKept'; boat: string; coins: number }
   | { type: 'ferryLeft' }
   | { type: 'gaveUp'; guestId: number }
   | { type: 'checkedIn'; guestId: number; roomId: number; score: number; auto: boolean }
@@ -610,6 +632,9 @@ export class Sim {
   /** An offer waiting for an answer (also shown on the night report). */
   offer: InvestorOffer | null = null;
   private nextReviewId = 1;
+  /** Hearts, boats and neighbours (Pass 18), as in the real game. */
+  hosting = false;
+  harbour: Harbour = freshHarbour(1, 77);
   /** Front Desk behaviour: place arrivals automatically (scores AUTO_PENALTY lower). */
   autoCheckIn = false;
   /** Pass 8: the most guests (people) on the island at once, and the automation switches. */
@@ -1173,6 +1198,7 @@ export class Sim {
     if (extra) notes.push({ ok: true, text: 'Well furnished', points: extra });
     if (hasModule(room, 'balconies')) notes.push({ ok: true, text: 'Balconies', points: 8 });
     if (this.upgraded('betterBeds')) notes.push({ ok: true, text: 'Better Beds', points: 5 });
+    if (this.hosting && g.type) notes.push(...this.neighbourNotes(g.type, room, g.id));
     return { score: sumNotes(notes), notes };
   }
 
@@ -1256,6 +1282,7 @@ export class Sim {
   /** The stay is over: the review, then off to the pier (the ferry, or a water taxi). */
   private checkOut(g: Guest, room: Building): void {
     this.writeReview(g);
+    if (this.hosting && g.byHand && g.satisfaction >= HEART_MOOD) this.emit({ type: 'heart', guestType: g.type, have: this.addHearts(g.type, 1) });
     g.leaving = true;
     g.departing = true;
     g.roomId = null;
@@ -1365,12 +1392,14 @@ export class Sim {
       income.push({ buildingId: b.id, name: BUILDINGS[b.kind].name, amount: trips.reduce((s, t) => s + t.revenue, 0), detail: `${trips.length} session${trips.length === 1 ? '' : 's'} · ${people} guests` });
     }
 
+    if (t.thanks) income.push({ buildingId: null, name: 'Thank-yous from special boats', amount: t.thanks, detail: 'promises kept' });
+
     const reviews = this.reviews.filter((rv) => rv.day === this.day);
     const report: NightReport = {
       day: this.day,
       income,
       costs,
-      profit: t.roomIncome + t.spending - t.supplies - t.upkeep - investorCut - wages - (t.welcome ?? 0),
+      profit: t.roomIncome + t.spending - t.supplies - t.upkeep - investorCut - wages - (t.welcome ?? 0) + (t.thanks ?? 0),
       stats: { ...t },
       checkingOut,
       reviews,
@@ -1381,6 +1410,7 @@ export class Sim {
       best: this.bestMoment(income),
       worst: this.worstMoment(),
       nextArrivals: Math.min(this.crowdFor(this.day + 1), this.welcomeCapacity),
+      ...(this.hosting ? { boats: this.harbour.trips.map((t) => ({ ...t })) } : {}),
       researchPoints: t.research,
       offer: null,
     };
@@ -1393,7 +1423,7 @@ export class Sim {
       upkeep: t.upkeep,
       wages,
       supplies: t.supplies,
-      other: investorCut + (t.welcome ?? 0),
+      other: investorCut + (t.welcome ?? 0) - (t.thanks ?? 0),
     });
     if (this.books.length > 24) this.books.shift();
     // Bankruptcy is never instant: after three red days an investor offers a lifeline.
@@ -1477,7 +1507,11 @@ export class Sim {
     const yesterday = this.today;
     this.world.day++;
     this.minutes = DAY_START;
+    this.harbour.trips = this.harbour.booked.map((id) => ({ id, landed: false, kept: 0, paid: false }));
+    this.harbour.booked = [];
     this.ferry.cameToday = false;
+    // Still in the harbour from last month: its stay counts from now, or it would never sail again.
+    if (this.ferry.phase === 'docked') this.ferry.dockedAt = DAY_START;
     this.today = emptyStats();
     this.trips = [];
     this.slotsDone = { morning: 0, afternoon: 0, evening: 0 };
@@ -1571,7 +1605,7 @@ export class Sim {
   }
 
   private crowdFor(month: number): number {
-    const usual = arrivalsForDay(month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
+    const usual = arrivalsForDay(this.hosting ? this.harbour.ferryMonth : month, this.rating) + (this.upgraded('brochures') ? 1 : 0) + (this.upgraded('loyalty') ? 3 : 0);
     return this.festival(month) ? Math.round(usual * 1.8) : usual;
   }
 
@@ -1880,6 +1914,14 @@ export class Sim {
       const parties = Math.floor(total / n) + (i < total % n ? 1 : 0);
       if (parties > 0) f.runs.push({ at: first + ((last - first) * i) / Math.max(1, n - 1 || 1), parties });
     }
+    if (!this.hosting) return;
+    // Who's coming is settled now, so you can see them on their way and keep them a room.
+    for (const run of f.runs) run.types = Array.from({ length: run.parties }, () => this.pickGuestType());
+    this.harbour.trips.forEach((t, i) => {
+      const def = boatDef(t.id);
+      if (def && !t.landed) f.runs!.push({ at: BOAT_AT + i * 75, parties: boatParties(def), types: boatManifest(def), boat: t.id });
+    });
+    f.runs.sort((a, b) => a.at - b.at);
   }
 
   private stepFerry(dt: number): void {
@@ -1895,6 +1937,8 @@ export class Sim {
           f.t = 0;
           const room = MAX_GUESTS - this.onIsland;
           f.toUnload = Math.max(0, Math.min(run.parties, room));
+          f.aboard = run.types;
+          f.boat = run.boat;
           this.emit({ type: 'ferryArriving' });
         }
         return;
@@ -1905,7 +1949,9 @@ export class Sim {
           f.phase = 'docked';
           f.dockedAt = this.minutes;
           f.unloadTimer = 0.3;
-          this.emit({ type: 'ferryDocked', guests: f.toUnload });
+          const trip = this.harbour.trips.find((t) => t.id === f.boat);
+          if (trip) trip.landed = true;
+          this.emit({ type: 'ferryDocked', guests: f.toUnload, ...(f.boat ? { boat: f.boat } : {}) });
         }
         return;
       case 'docked': {
@@ -1914,7 +1960,7 @@ export class Sim {
           if (f.unloadTimer <= 0) {
             f.unloadTimer = UNLOAD_INTERVAL;
             f.toUnload--;
-            this.spawnGuest();
+            this.spawnGuest(f.aboard?.shift(), f.boat);
           }
           return;
         }
@@ -1940,8 +1986,7 @@ export class Sim {
     }
   }
 
-  private spawnGuest(): void {
-    const type = this.pickGuestType();
+  private spawnGuest(type = this.pickGuestType(), boat?: string): void {
     const def = GUEST_TYPES[type];
     const [lo, hi] = def.nights;
     const pool = [...def.wishPool];
@@ -1958,7 +2003,8 @@ export class Sim {
       tier: def.tier,
       wishes,
       // A greeting team at the pier keeps people patient a little longer (Pass 5).
-      patience: PATIENCE_SECONDS * (this.hasFrontDesk ? 1.5 : 1) * (def.impatient ? 0.5 : 1) * (this.greetingActive ? 1.3 : 1),
+      patience: PATIENCE_SECONDS * (this.hasFrontDesk ? 1.5 : 1) * (def.impatient ? 0.5 : 1) * (this.greetingActive ? 1.3 : 1) * (boat ? BOAT_PATIENCE : 1),
+      ...(boat ? { boat } : {}),
       satisfaction: 50,
       roomScore: 50,
       needs: {
@@ -2387,8 +2433,111 @@ export class Sim {
     ];
     g.wp = 0;
     this.today.housed++;
+    if (!auto && score >= HEART_MATCH) g.byHand = true;
+    if (this.hosting) this.settleIn(g, room);
     this.emit({ type: 'checkedIn', guestId: g.id, roomId: room.id, score, auto });
     return { ok: true, score };
+  }
+
+  // ---------- hearts, boats and neighbours (Pass 18) ----------
+
+  /** Parties staying next door to a room: in the same building, or in one right beside it. */
+  neighboursOf(room: Building, except?: number): Guest[] {
+    const next = (o: Building): boolean => {
+      if (o.id === room.id) return true;
+      if (o.parentId !== room.parentId) return false;
+      if (room.parentId === undefined) return this.near(room, o, 2);
+      // Inside the Main Building: a door or two along the same floor.
+      const w = this.building(room.parentId)?.size?.w ?? 1;
+      const [a, b] = [room.room, o.room];
+      return !!a && !!b && a.f === b.f && Math.abs((a.c % w) - (b.c % w)) <= 4 && Math.abs(Math.floor(a.c / w) - Math.floor(b.c / w)) <= 2;
+    };
+    const beside = new Map<number, boolean>();
+    return this.guests.filter((g) => {
+      if (g.id === except || g.roomId === null || g.leaving) return false;
+      if (!beside.has(g.roomId)) {
+        const o = this.building(g.roomId);
+        beside.set(g.roomId, !!o && next(o));
+      }
+      return beside.get(g.roomId)!;
+    });
+  }
+
+  /** The best and the worst of the company next door; a crowd of either counts once. */
+  private neighbourNotes(type: GuestType, room: Building, self?: number): MatchNote[] {
+    const all = this.neighboursOf(room, self).map((g) => ({ g, points: getOn(type, g.type) }));
+    const notes: MatchNote[] = [];
+    const best = all.filter((x) => x.points > 0).sort((a, b) => b.points - a.points)[0];
+    const worst = all.filter((x) => x.points < 0).sort((a, b) => a.points - b.points)[0];
+    const name = (g: Guest) => GUEST_TYPES[g.type].name.toLowerCase();
+    if (best) notes.push({ ok: true, text: best.g.type === type ? `Another ${name(best.g)} next door` : `${GUEST_TYPES[best.g.type].name} next door`, points: best.points });
+    if (worst) notes.push({ ok: false, text: type === 'vip' ? 'No privacy next door' : `Clash with the ${name(worst.g)} next door`, points: worst.points });
+    return notes;
+  }
+
+  /** Someone moves in: the neighbours notice, and the boat they came on may get its wish. */
+  private settleIn(g: Guest, room: Building): void {
+    const around = this.neighboursOf(room, g.id);
+    for (const o of around) {
+      const p = getOn(o.type, g.type);
+      if (!p) continue;
+      o.satisfaction = Math.max(0, Math.min(100, o.satisfaction + (p > 0 ? 3 : -5)));
+      if (p < 0) this.remember(o, room.id, -5, 'the neighbours weren’t our kind of people');
+    }
+    const trip = this.harbour.trips.find((t) => t.id === g.boat);
+    const def = boatDef(g.boat);
+    if (!trip || !def?.wish) return;
+    const w = def.wish;
+    const mates = around.filter((o) => o.boat === g.boat);
+    if (w.kind === 'near' ? wishMet(this.paths, this.world, room, w.wish) : w.kind === 'great' ? g.roomScore >= HEART_MATCH : mates.length > 0) g.kept = true;
+    if (w.kind === 'together') for (const o of mates) o.kept = true;
+    trip.kept = this.guests.filter((o) => o.boat === g.boat && o.kept).length;
+    if (trip.kept >= w.need && !trip.paid) {
+      trip.paid = true;
+      this.world.earn(def.coins ?? 0);
+      this.addHearts(def.guests[0][0], THANKS);
+      this.today.thanks = (this.today.thanks ?? 0) + (def.coins ?? 0);
+      this.emit({ type: 'promiseKept', boat: def.id, coins: def.coins ?? 0 });
+    }
+  }
+
+  private addHearts(type: GuestType, n: number): number {
+    return (this.harbour.hearts[type] = Math.min(HEARTS_MAX, (this.harbour.hearts[type] ?? 0) + n));
+  }
+
+  /** Special boats you can have come in a month. */
+  get berths(): number {
+    return berthsAt(this.welcomeCenter?.level ?? 1);
+  }
+
+  /** The three boats on offer for next month. They stay the same until the month is over. */
+  get boatOffers(): BoatDef[] {
+    const h = this.harbour;
+    if (h.offersFor !== this.day + 1) {
+      const rng = new Rng(h.dice);
+      h.offers = drawOffers(h, this.rating, (k) => this.world.buildings.some((b) => b.kind === k), () => rng.next());
+      h.dice = rng.state;
+      h.offersFor = this.day + 1;
+    }
+    return h.offers.map((id) => boatDef(id)!).filter(Boolean);
+  }
+
+  /** Have a boat come next month: its hearts are spent now. */
+  bookBoat(id: string): { ok: true } | { ok: false; reason: string } {
+    const def = this.boatOffers.find((b) => b.id === id);
+    const h = this.harbour;
+    if (!def) return { ok: false, reason: 'That boat isn’t on offer' };
+    if (h.booked.includes(id)) return { ok: false, reason: 'Already booked' };
+    if (h.booked.length >= this.berths) return { ok: false, reason: 'A bigger Welcome Center can greet more boats' };
+    if (!canPay(def.cost, h.hearts)) return { ok: false, reason: 'Not enough hearts' };
+    for (const [t, n] of Object.entries(def.cost)) h.hearts[t as GuestType]! -= n;
+    h.booked.push(id);
+    return { ok: true };
+  }
+
+  /** Who's on the way this month: the ferry's next trips and the special boats, soonest first. */
+  get onTheWay(): Array<{ at: number; types: GuestType[]; boat?: string }> {
+    return (this.ferry.runs ?? []).filter((r) => r.types).map((r) => ({ at: r.at, types: r.types!, ...(r.boat ? { boat: r.boat } : {}) }));
   }
 
   /** Best free room for a party, or null. */
@@ -2709,6 +2858,7 @@ export class Sim {
       guests: this.guests.filter((g) => g.state !== 'gone').map((g) => structuredClone(g)),
       today: { ...this.today },
       ...(this.living ? { living: structuredClone(this.life) } : {}),
+      ...(this.hosting ? { harbour: structuredClone(this.harbour) } : {}),
     };
   }
 
@@ -2748,6 +2898,7 @@ export class Sim {
     this.ferry = { ...s.ferry };
     this.guests = s.guests.map((g) => structuredClone(g));
     this.today = { ...s.today };
+    this.harbour = s.harbour ? structuredClone(s.harbour) : freshHarbour(this.world.day, (s.rng ^ 0x51ab) | 0);
     this.life = s.living ? structuredClone(s.living) : freshLiving((s.rng ^ 0x2f6b) | 0);
     this.spell = null;
     this.spots.clear();

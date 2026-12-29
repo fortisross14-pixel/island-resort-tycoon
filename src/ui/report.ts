@@ -1,10 +1,17 @@
 import { RATING_CATEGORIES, RATING_NAMES } from '../sim/buildings';
 import { duration, monthName, monthYear } from '../sim/calendar';
 import type { Review } from '../sim/reviews';
+import { boatDef } from '../sim/boats';
+import { tripLines } from './boatView';
 import { GUEST_TYPES, type GuestType, type NightLine, type NightReport } from '../sim/sim';
 
 export interface ReportHandlers {
-  onStartDay(): void;
+  /** The next month begins, with these special boats booked (Pass 18). */
+  onStartDay(boats: string[]): void;
+  /** The boats to choose from, as cards; and how many may come. */
+  boats(chosen: string[]): string;
+  berths(): number;
+  offers(): string[];
   /** Tapped a review: show where it happened. */
   onReview(review: Review): void;
   /** Answer the investor's rescue offer. */
@@ -36,6 +43,8 @@ export class NightReportView {
   private el: HTMLElement;
   private pill: HTMLButtonElement;
   private report: NightReport | null = null;
+  /** The boats picked for next month; the free one until you say otherwise. */
+  private chosen: string[] = [];
   /** Next month's weather, one short line (Pass 9). */
   forecast = '';
 
@@ -55,7 +64,9 @@ export class NightReportView {
     root.appendChild(this.pill);
     this.el.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
-      if (t.closest('[data-start]')) return this.h.onStartDay();
+      if (t.closest('[data-start]')) return this.h.onStartDay(this.chosen);
+      const boat = t.closest<HTMLElement>('[data-boat]');
+      if (boat) return this.pickBoat(boat.dataset.boat!);
       if (t.closest('[data-accept]')) return this.h.onOffer(true);
       if (t.closest('[data-decline]')) return this.h.onOffer(false);
       const rv = t.closest<HTMLElement>('[data-review]');
@@ -73,8 +84,24 @@ export class NightReportView {
     return this.report !== null;
   }
 
+  /** Tap to choose, tap again to leave it. With one berth, another choice takes its place. */
+  private pickBoat(id: string): void {
+    if (this.chosen.includes(id)) this.chosen = this.chosen.filter((x) => x !== id);
+    else this.chosen = [...this.chosen, id].slice(-this.h.berths());
+    this.showBoats();
+    this.el.querySelector<HTMLElement>(`[data-boat="${id}"]`)?.focus({ preventScroll: true });
+  }
+
+  private showBoats(): void {
+    if (!this.report) return;
+    this.el.querySelector('[data-boats]')!.innerHTML = this.h.boats(this.chosen);
+    const names = this.chosen.map((id) => boatDef(id)?.name).filter(Boolean).join(' and ');
+    this.el.querySelector('[data-start]')!.innerHTML = `Start ${monthName(this.report.day + 1)} ▸<small>${names ? `with the ${names}` : 'without a special boat'}</small>`;
+  }
+
   show(r: NightReport): void {
     this.report = r;
+    this.chosen = this.h.offers().slice(0, 1);
     const delta = r.ratingAfter - r.ratingBefore;
     const trend = Math.abs(delta) < 0.05 ? 'steady' : delta > 0 ? `up ${delta.toFixed(1)}` : `down ${Math.abs(delta).toFixed(1)}`;
     const s = r.stats;
@@ -93,6 +120,7 @@ export class NightReportView {
           <h2 class="${r.profit < 0 ? 'neg' : ''}">${coin}${money(r.profit)}</h2>
           <p>${r.profit >= 0 ? 'Profit this month' : 'Loss this month'}</p>
         </header>
+        <div class="boats" data-boats></div>
         <div class="cols">
           <div>
             <h3>Income</h3>
@@ -110,8 +138,9 @@ export class NightReportView {
             }).join('')}</div>` : ''}
             <h3>Guests</h3>
             <p>${s.arrived} arrived · ${s.housed} checked in · ${s.turnedAway} gave up · ${r.checkingOut} checking out</p>
-            <p>Next month: about <b>${r.nextArrivals}</b> parties${this.forecast ? ` · <b>${this.forecast}</b>` : ''}</p>
+            <p>Ferry next month: about <b>${r.nextArrivals}</b> parties${this.forecast ? ` · <b>${this.forecast}</b>` : ''}</p>
             <p>Research: <b>+${r.researchPoints}</b> XP</p>
+            ${tripLines(r.boats)}
             ${r.best ? `<p class="moment good">▲ ${r.best}</p>` : ''}
             ${r.worst ? `<p class="moment bad">▼ ${r.worst}</p>` : ''}
           </div>
@@ -129,9 +158,11 @@ export class NightReportView {
         }
         <h3>Reviews</h3>
         <ul class="reviews">${reviews}</ul>
-        <button class="start" data-start>Start ${monthName(r.day + 1)} ▸</button>
+        <div class="go-on"><button class="start" data-start></button></div>
       </section>`;
+    this.showBoats();
     this.el.hidden = false;
+    this.el.querySelector('.report')!.scrollTop = 0;
     this.pill.hidden = true;
   }
 

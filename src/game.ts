@@ -13,7 +13,9 @@ import { suggest, type Placement } from './sim/placing';
 import { tidyStroke, travelled } from './sim/strokes';
 import { History } from './sim/history';
 import { World, manhattanSteps, type Building, type PathPlan, type Tile } from './sim/world';
-import { type NightReport, Sim, TICK, type Guest, type SimEvent } from './sim/sim';
+import { GUEST_TYPES, type NightReport, Sim, TICK, type Guest, type SimEvent } from './sim/sim';
+import { THANKS, boatDef, getOn } from './sim/boats';
+import { boatCards, wayHtml, wishText } from './ui/boatView';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
 import { RoomBadges } from './render/roomBadges';
@@ -169,6 +171,8 @@ export class Game {
   private speed: Speed = 1;
   private tickAcc = 0;
   private sinceSave = 0;
+  /** Perfect check-ins in a row, for the sound. */
+  private matchRun = 0;
   private gaveUpToast = 0;
   private tab: Tab = 'none';
   private sfx = new Sound();
@@ -231,6 +235,7 @@ export class Game {
     this.world = save ? World.fromSnapshot(save.world) : World.onIsland(islandLayout(SCENARIOS[0].island));
     this.sim = new Sim(this.world);
     this.sim.living = true;
+    this.sim.hosting = true;
     this.profile = loadProfile(save?.sim?.research.done ?? []);
     this.sim.research = this.profile.research;
     this.sim.sharedResearch = true;
@@ -382,7 +387,7 @@ export class Game {
           return this.hud.toast(r.reason);
         }
         this.sfx.play('fanfare');
-        this.hud.toast(`Welcome Center upgraded: ${this.sim.welcomeCapacity} parties a month`, 'good');
+        this.hud.toast(`Welcome Center upgraded: ${this.sim.welcomeCapacity} parties on the ferry, ${this.sim.berths} special boat${this.sim.berths === 1 ? '' : 's'} a month`, 'good');
       },
       addModule: (id, kind) => {
         const r = this.history.run(() => this.world.addModule(id, kind));
@@ -406,7 +411,10 @@ export class Game {
     });
     this.sim.pauseAtNight = true;
     this.report = new NightReportView(hudRoot, {
-      onStartDay: () => this.startDay(),
+      onStartDay: (boats) => this.startDay(boats),
+      boats: (chosen) => boatCards(this.sim, chosen),
+      berths: () => this.sim.berths,
+      offers: () => this.sim.boatOffers.map((b) => b.id),
       onOffer: (accept) => {
         if (accept && this.sim.acceptOffer()) this.hud.toast('Investor on board: coins added', 'good');
         else this.sim.declineOffer();
@@ -616,7 +624,10 @@ export class Game {
     this.refreshResearch();
     const queue = this.sim.queue;
     this.hud.setQueue(queue);
-    if (this.tab === 'guests') this.hud.setStaying(this.stayingRows());
+    if (this.tab === 'guests') {
+      this.hud.setStaying(this.stayingRows());
+      this.hud.setWay(wayHtml(this.sim));
+    }
     this.followQueue(queue.length);
     return this.speed > 0 || popping || !!this.fling || this.idling(dt);
   }
@@ -767,6 +778,11 @@ export class Game {
       case 'ferryDocked':
         if (e.guests === 0) return;
         this.setTab('guests');
+        if (e.boat) {
+          const b = boatDef(e.boat)!;
+          this.sfx.play('chime');
+          return this.hud.toast(`${b.icon} ${b.name} is here: ${e.guests} parties${b.wish ? `. They ask: ${wishText(b.wish)}` : ''}`, 'good');
+        }
         return this.hud.toast(`${e.guests} ${e.guests === 1 ? 'party' : 'parties'} arrived: drag them to rooms`, 'good');
       case 'gaveUp': {
         if (this.selectedGuest === e.guestId) this.selectNextGuest();
@@ -785,8 +801,20 @@ export class Game {
         this.sfx.play('coin');
         return this.popCoins(b, e.amount);
       }
+      case 'heart':
+        this.sfx.play('coin');
+        return this.hud.toast(`♥ ${GUEST_TYPES[e.guestType].name} went home happy: you have ${e.have}`, 'good');
+      case 'promiseKept': {
+        const b = boatDef(e.boat)!;
+        return this.hud.celebrate(`${b.icon} ${b.name}: promise kept!`, `+${e.coins} coins and ${THANKS} hearts`, true);
+      }
       case 'checkedIn':
-        this.sfx.play('chime');
+        if (e.auto) this.sfx.play('chime');
+        else {
+          // The better the match, the higher it rings; perfect ones in a row climb (Pass 17).
+          this.matchRun = e.score >= 90 ? this.matchRun + 1 : 0;
+          this.sfx.match(Math.round((e.score - 45) / 6), e.score >= 90, this.matchRun);
+        }
         if (this.selectedGuest === e.guestId) this.selectNextGuest();
         else if (this.selectedGuest !== null) this.showRoomMarks();
         return;
@@ -903,7 +931,8 @@ export class Game {
     this.save();
   }
 
-  private startDay(): void {
+  private startDay(boats: string[] = []): void {
+    for (const id of boats) this.sim.bookBoat(id);
     this.report.hide();
     this.sim.startDay();
     if (this.speed === 0 && !this.eventCard.open) this.setSpeed(1);
@@ -967,11 +996,18 @@ export class Game {
   }
 
   /** Light up every room with how well it suits the selected party. */
-  private showRoomMarks(): void {
+  private showRoomMarks(at?: Building | null): void {
     const g = this.selectedGuest !== null ? this.sim.guest(this.selectedGuest) : undefined;
     if (!g) return this.view.clearRoomMarks();
     const marks: RoomMark[] = [];
+    const target = at === undefined ? this.offers()[this.offerAt]?.room : at;
+    const faces = target ? this.neighbourFaces(g, target) : new Map<number, RoomMark>();
     for (const b of this.world.buildings) {
+      const face = faces.get(b.id);
+      if (face) {
+        marks.push(face);
+        continue;
+      }
       // The Main Building shows its best free bedroom for them.
       const room = b.parentId === undefined ? this.asRoom(b) : null;
       if (!room) continue;
@@ -982,7 +1018,31 @@ export class Game {
       }
     }
     this.view.showRoomMarks(marks);
-    this.showOffer();
+    if (at === undefined) this.showOffer();
+    this.markedRoom = target?.id ?? null;
+  }
+
+  /** The room whose neighbours are showing how they'd feel. */
+  private markedRoom: number | null = null;
+
+  /** The neighbours smile or frown at whoever is about to move in (Pass 18). */
+  private neighbourFaces(g: Guest, room: Building): Map<number, RoomMark> {
+    const out = new Map<number, RoomMark>();
+    if (!this.sim.hosting || room.parentId !== undefined || !this.sim.hasVacancy(room)) return out;
+    for (const o of this.sim.neighboursOf(room, g.id)) {
+      const p = getOn(g.type, o.type);
+      if (!p || o.roomId === room.id) continue;
+      const b = this.world.building(o.roomId!);
+      const had = out.get(o.roomId!);
+      if (b && (!had || p < 0)) out.set(b.id, { id: b.id, tone: p > 0 ? 'ok' : 'bad', label: `${p > 0 ? '😊' : '😠'} ${GUEST_TYPES[o.type].name}`, floors: b.floors, face: true });
+    }
+    return out;
+  }
+
+  /** Pointing at another room: its neighbours have their say instead. */
+  private faceRoom(room: Building | null = null): void {
+    if ((room?.id ?? null) !== this.markedRoom) this.showRoomMarks(room);
+    this.view.focusRoomMark(room?.parentId ?? room?.id ?? null);
   }
 
   /** Free rooms for the picked party, best first; alike rooms count once. */
@@ -1011,8 +1071,8 @@ export class Game {
   }
 
   private stepOffer(dir: 1 | -1): void {
-    this.offerAt += dir;
-    this.showOffer();
+    this.offerAt = Math.max(0, Math.min(this.offers().length - 1, this.offerAt + dir));
+    this.showRoomMarks();
     this.revealOffer();
   }
 
@@ -1070,14 +1130,18 @@ export class Game {
     if (!d) return;
     if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > TAP_SLOP) d.moved = true;
     if (!d.moved) return;
+    // The sheet makes way, so the rooms show.
+    this.hud.setDraggingGuest(true);
     const g = this.sim.guest(d.id);
     const room = document.elementFromPoint(e.clientX, e.clientY) === canvas ? this.roomAt(e.clientX, e.clientY) : null;
-    this.view.focusRoomMark(room?.parentId ?? room?.id ?? null);
+    this.faceRoom(room ?? null);
     if (!g) return this.hud.hideChip();
     if (!room) return this.hud.showChip('Drop on a room', 'info', e.clientX, e.clientY);
     if (!this.sim.hasVacancy(room)) return this.hud.showChip('Full', 'bad', e.clientX, e.clientY);
     const m = this.sim.match(g, room);
-    this.hud.showChip(this.matchText(m), this.markTone(m.score), e.clientX, e.clientY);
+    // The verdict by the finger, the reasons out of the way at the top: the neighbours' faces stay in view.
+    const v = VERDICTS[verdictOf(m.score)];
+    this.hud.showChip(`${v.icon} ${v.name} ${m.score}`, this.markTone(m.score), e.clientX, e.clientY, this.matchText(m).split(': ').slice(1).join(': '));
   }
 
   private matchText(m: Match): string {
@@ -1090,6 +1154,7 @@ export class Game {
     const g = this.selectedGuest !== null ? this.sim.guest(this.selectedGuest) : undefined;
     const room = g && this.sim.queue.includes(g) ? this.asRoom(this.buildingUnder(x, y)) : null;
     if (!g || !room) return this.hud.hideChip();
+    this.faceRoom(room);
     if (!this.sim.hasVacancy(room)) return this.hud.showChip('Full', 'bad', x, y);
     const m = this.sim.match(g, room);
     this.hud.showChip(this.matchText(m), this.markTone(m.score), x, y);
@@ -1098,13 +1163,16 @@ export class Game {
   private dropCard(e: PointerEvent, canvas: HTMLCanvasElement): void {
     const d = this.cardDrag;
     this.cardDrag = null;
+    // Looked up before the sheet comes back over the map.
+    const room = d?.moved && document.elementFromPoint(e.clientX, e.clientY) === canvas ? this.roomAt(e.clientX, e.clientY) : null;
+    this.hud.setDraggingGuest(false);
     this.hud.hideChip();
     this.view.focusRoomMark(null);
     if (d && !d.moved) this.revealOffer();
     if (!d || !d.moved) return; // a tap: the card stays selected, tap a room next
-    if (document.elementFromPoint(e.clientX, e.clientY) !== canvas) return;
-    const room = this.roomAt(e.clientX, e.clientY);
     if (room) this.tryCheckIn(d.id, room.id);
+    // Nobody moved in: back to the best offer.
+    if (this.selectedGuest === d.id) this.showRoomMarks();
   }
 
   private tryCheckIn(guestId: number, roomId: number): void {
@@ -2029,8 +2097,11 @@ export class Game {
     window.addEventListener('pointermove', (e) => this.dragCardTo(e, canvas));
     window.addEventListener('pointerup', (e) => this.dropCard(e, canvas));
     window.addEventListener('pointercancel', () => {
+      const d = this.cardDrag;
       this.cardDrag = null;
+      this.hud.setDraggingGuest(false);
       this.hud.hideChip();
+      if (d?.moved && this.selectedGuest === d.id) this.showRoomMarks();
     });
     window.addEventListener('pointermove', (e) => {
       const d = this.trayDrag;

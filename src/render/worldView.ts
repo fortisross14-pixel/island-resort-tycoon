@@ -33,6 +33,8 @@ export interface RoomMark {
   label: string;
   /** Floors, so the bubble clears a tall building's roof. */
   floors?: number;
+  /** A neighbour's smile or frown: stays readable from far away. */
+  face?: boolean;
 }
 
 /** Keeps the Three.js scene in sync with the World and draws build previews. */
@@ -148,6 +150,8 @@ export class WorldView {
 
   /** Per frame: placement effects. Returns true while animating. */
   update(dt: number): boolean {
+    // Zoomed since the marks were sized: size them again.
+    if (this.marks.size && Math.abs(this.stage.viewSpan / this.markSpan - 1) > 0.03) this.focusRoomMark(this.focusedMark);
     if (!this.still) {
       tickWater(dt);
       this.scenery?.update(dt);
@@ -512,15 +516,23 @@ export class WorldView {
       const sprite = labelSprite(mk.label, mk.tone);
       sprite.position.set(r.x, top + 2.0 + ((mk.floors ?? 1) - 1) * 0.62, r.y);
       this.marksGroup.add(sprite);
+      sprite.userData.face = mk.face;
+      sprite.renderOrder = mk.face ? 31 : 30;
       this.marks.set(mk.id, sprite);
     }
-    this.stage.requestRender();
+    this.focusRoomMark(null);
   }
+
+  private focusedMark: number | null = null;
+  private markSpan = 0;
 
   /** Enlarge one room's bubble (the room under the finger while dragging). */
   focusRoomMark(id: number | null): void {
+    this.focusedMark = id;
+    this.markSpan = this.stage.viewSpan;
     for (const [k, sp] of this.marks) {
-      const f = k === id ? 1.35 : 1;
+      const far = sp.userData.face ? Math.min(2.6, Math.max(1, this.stage.viewSpan / 20)) : 1;
+      const f = (k === id ? 1.35 : 1) * far;
       sp.scale.set(sp.userData.w * f, sp.userData.h * f, 1);
     }
     this.stage.requestRender();

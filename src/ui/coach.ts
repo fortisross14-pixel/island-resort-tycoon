@@ -92,7 +92,7 @@ const MONTH: Step[] = [
   },
   {
     text: 'Let the month play out',
-    why: 'Guests pay for their room, food and fun. Then you get a report with the profit and reviews.',
+    why: 'Then comes the report. Choose a boat there: it brings more guests next month.',
     done: (s, from) => s.nights > from.nights && !s.night,
   },
 ];
@@ -116,11 +116,13 @@ export const LESSONS: Lesson[] = [
   {
     id: 'happy',
     name: 'Happy guests',
-    about: 'Room fit, prices, ratings and decoration',
+    about: 'Room fit, prices, neighbours, hearts and ratings',
     steps: [
       { text: 'Tap one of your room buildings', why: 'Its panel says who it suits, and what would make it better.', done: (s) => s.roomPanel, when: (s) => s.rooms > 0 },
       { text: 'Choose its price a night', why: 'A higher price earns more, but guests like good value.', target: ['.panel .prices'], done: (s, from) => s.prices !== from.prices, next: true, when: (s) => s.rooms > 0 },
       { text: 'See what guests want', why: 'Each kind of guest has a budget, a room class and wishes of its own.', target: [dock('guests'), '[data-guide]'], done: (s) => s.wants },
+      { text: 'Think about the neighbours', why: 'Calm and lively guests clash next door. Put the same kind together: the map shows how they’d feel.', next: true },
+      { text: 'Earn hearts with your own check-ins', why: 'Give a party a great room yourself. If they leave happy, you get a heart. Auto earns none.', next: true },
       { text: 'Tap the star to see your ratings', why: 'Reviews set them, and a good rating brings more guests.', target: ['[data-ratings]'], done: (s) => s.ratings },
       { text: 'Place two decorations near a room', why: 'A prettier spot suits guests better, and you can charge more there.', target: [dock('build'), cat('decor'), card('Palm Tree')], done: (s, from) => s.decor - from.decor >= 2 },
       { text: 'Give them something to do', why: 'Tap ⓘ on a card to read about it. Save up if it costs too much now.', target: [dock('build'), cat('fun')], done: (s, from) => s.fun > from.fun, next: true },
@@ -129,10 +131,11 @@ export const LESSONS: Lesson[] = [
   {
     id: 'business',
     name: 'Run the business',
-    about: 'Money, staff, research and goals',
+    about: 'Money, boats, staff, research and goals',
     steps: [
       { text: 'Open Business, then Finances', why: 'It shows what earns money and what costs it.', target: [dock('plan'), view('finances')], done: (s) => s.tab === 'plan' && s.view === 'finances' },
       { text: 'Look at your staff in People', why: 'Maintenance cleans and repairs, operations run activities, security are lifeguards.', target: [dock('plan'), view('people')], done: (s) => s.tab === 'plan' && s.view === 'people' },
+      { text: 'Choose your boats with a plan', why: 'The monthly report offers three. Hearts pay for the best ones, and most of them ask for something.', next: true },
       { text: 'Hire only when you need to', why: 'Wages are paid every month. More rooms need more maintenance.', next: true },
       { text: 'Open Research', why: 'Topics unlock new buildings and better rooms.', target: [dock('plan'), view('research')], done: (s) => s.tab === 'plan' && s.view === 'research', when: (s) => s.hasResearch },
       { text: 'Spend XP on a topic', why: 'Medals pay the most XP. Not enough yet? Come back later.', done: (s, from) => s.topics > from.topics, next: true, when: (s) => s.hasResearch },

@@ -1,3 +1,5 @@
+import { MOOD_OF, MOOD_WORDS, boatDef } from '../sim/boats';
+import { wishText } from './boatView';
 import { SLOTS, SLOT_NAMES, type Slot } from '../sim/activities';
 import { ROLES, ROLE_JOBS, ROLE_NAMES, type Role } from '../sim/staff';
 import { MAINTENANCE_EFFECT, MAINTENANCE_LEVELS, MAINTENANCE_NAMES, type MaintenanceLevel } from '../sim/ratings';
@@ -435,6 +437,7 @@ export class Hud {
           <div class="cards" data-cards></div>
         </div>
         <div class="pane" data-pane="guests" hidden>
+          <div class="way" data-way></div>
           <div class="cards">
             <button class="card auto" data-auto title="Place everyone in their best free room (−10 match)">${UI.auto}<b>Auto</b></button>
             <div class="guest-cards" data-guest-cards></div>
@@ -468,7 +471,8 @@ export class Hud {
         <button data-dock="plan">${UI.plan}<span>Business</span><b class="dot ok" data-rbadge></b></button>
         <button data-dock="goals" data-goals>${UI.goals}<span>Goals</span></button>
       </nav>
-      <div class="chip-drag" data-chip></div>`;
+      <div class="chip-drag" data-chip></div>
+      <div class="chip-why glass" data-why></div>`;
     const q = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
     this.coinsEl = q('[data-coins]');
     this.ratingEl = q('[data-rating]');
@@ -932,13 +936,21 @@ export class Hud {
     for (const g of queue) {
       const bar = this.patienceBars.get(g.id);
       if (!bar) continue;
-      const f = Math.max(0, g.patience / PATIENCE_SECONDS);
+      const f = Math.max(0, Math.min(1, g.patience / PATIENCE_SECONDS));
       bar.style.width = `${(f * 100).toFixed(1)}%`;
       bar.classList.toggle('urgent', f < 0.3);
     }
   }
 
   private stayKey = '';
+  private wayKey = '';
+
+  /** What's on its way, and the hearts you have (Pass 18). */
+  setWay(html: string): void {
+    if (html === this.wayKey) return;
+    this.wayKey = html;
+    this.guestPane.querySelector('[data-way]')!.innerHTML = html;
+  }
 
   /** Everyone with a room (Pass 6): who, where, how long and how happy. Tap a row to select. */
   setStaying(rows: Array<{ guest: Guest; room: string; mood: number }>): void {
@@ -973,7 +985,9 @@ export class Hud {
     this.guestPane.classList.toggle('offering', !!g);
     if (!g) return;
     const def = GUEST_TYPES[g.type];
-    const want = `<p class="want"><b>${def.name}</b> wants a ${className(def.tier)}${classStars(def.tier)} up to ${UI.coin}${g.budget} · ${g.wishes.map((w) => WISHES[w].label).join(' · ')}</p>`;
+    const bw = boatDef(g.boat)?.wish;
+    const ask = bw ? `${boatDef(g.boat)!.icon} ${wishText(bw)}` : '';
+    const want = `<p class="want"><b>${def.name}</b> wants a ${className(def.tier)}${classStars(def.tier)} up to ${UI.coin}${g.budget} · ${g.wishes.map((w) => WISHES[w].label).join(' · ')}${ask ? ` · <b>${ask}</b>` : ''}</p>`;
     const v = o ? verdictOf(o.match.score) : 'poor';
     el.innerHTML = o
       ? `${want}<div class="rfit-room">
@@ -998,12 +1012,13 @@ export class Hud {
 
   private guestCard(g: Guest): HTMLElement {
     const def = GUEST_TYPES[g.type];
+    const boat = boatDef(g.boat);
     const b = document.createElement('button');
     b.className = 'card guest';
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><b class="gname">${def.name}</b><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><b class="gname">${def.name}</b><span class="gmood ${MOOD_OF[g.type]}">${boat ? `${boat.icon} ` : ''}${MOOD_WORDS[MOOD_OF[g.type]]}</span><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
     const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);
@@ -1017,18 +1032,26 @@ export class Hud {
   }
 
   /** A label that follows the finger while a guest card is dragged. */
-  showChip(text: string, tone: 'ok' | 'warn' | 'bad' | 'info', x: number, y: number): void {
+  showChip(text: string, tone: 'ok' | 'warn' | 'bad' | 'info', x: number, y: number, why = ''): void {
     const c = this.chipEl;
+    const w = this.root.querySelector<HTMLElement>('[data-why]')!;
+    w.textContent = why;
+    w.classList.toggle('show', !!why);
     c.textContent = text;
     c.dataset.tone = tone;
     // Kept on screen: near an edge the label slides along instead of running off.
     const half = c.offsetWidth / 2 + 8;
     const cx = Math.max(half, Math.min(window.innerWidth - half, x));
-    c.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(8, y - 70))}px) translateX(-50%)`;
+    c.style.transform = `translate(${Math.round(cx)}px, ${Math.round(Math.max(8, y - 64 - c.offsetHeight))}px) translateX(-50%)`;
     c.classList.add('show');
   }
 
+  setDraggingGuest(on: boolean): void {
+    this.root.classList.toggle('dragging-guest', on);
+  }
+
   hideChip(): void {
+    this.root.querySelector('[data-why]')?.classList.remove('show');
     this.chipEl.classList.remove('show');
   }
 

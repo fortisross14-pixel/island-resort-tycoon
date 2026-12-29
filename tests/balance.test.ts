@@ -26,7 +26,7 @@ const SILVER = ['silver', 'gold'];
  */
 const missionRun = (id: string, seed: number) => {
   const def = SCENARIOS.find((s) => s.id === id)!;
-  return runPlaytest({ strategy: 'bot', days: def.days, seed, mission: id }).log;
+  return runPlaytest({ strategy: 'bot', days: def.days, seed, mission: id, hosting: true }).log;
 };
 
 describe('balance (GDD targets)', () => {
@@ -79,7 +79,7 @@ describe('balance (GDD targets)', () => {
   it('weather, spots and events keep the beginner medals in reach (Pass 9)', () => {
     for (const id of ['openForBusiness', 'islandKitchen']) {
       const def = SCENARIOS.find((s) => s.id === id)!;
-      const { log } = runPlaytest({ strategy: 'bot', days: def.days, seed: 1, mission: id, living: true });
+      const { log } = runPlaytest({ strategy: 'bot', days: def.days, seed: 1, mission: id, living: true, hosting: true });
       expect(monthOf(log, BRONZE), `${id} bronze`).toBeLessThanOrEqual(10);
       expect(monthOf(log, SILVER), `${id} silver`).toBeLessThanOrEqual(15);
       expect(monthOf(log, ['gold']), `${id} gold`).toBe(Infinity);

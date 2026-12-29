@@ -551,3 +551,18 @@ First step of closing the game loop: is placing guests fun on its own, with noth
 
 Next, only if it's fun: hearts and a monthly choice of boat, seasons, three upgrades to bring along,
 regulars, then rebalancing.
+
+## Pass 18 — Hearts and boats ✅
+
+Step 2 of the loop plan, after "This is actually very fun" about the check-in challenge (Pass 17).
+
+- **Hearts** (`src/sim/boats.ts`): one kind per guest type, 20 at most. A party you gave a great room yourself (70+) that leaves happy gives one. Auto check-in gives none.
+- **Special boats:** the monthly report offers three. Hearts pay for the good ones; the Backpacker boat is free. It lands mid-month and most ask for something (near a pool, next door to each other…), for coins and two hearts.
+- **The ferry no longer grows by itself.** Saved resorts keep the ferry of the month they were in. An untouched resort gains about a third of what it did from month 6 to 36.
+- **Neighbours count in the resort too:** the same kind side by side +8, alike +4, calm next to lively −12, VIPs want nobody next door. They smile or frown on the map while you choose.
+- **Berths:** Welcome Center level 4 greets two special boats a month, level 5 three.
+- **Dragging a guest:** the sheet fades out so every room can be reached; the verdict stays by the finger, the reasons at the top.
+- Fixed: a ferry still in the harbour at the end of a month never sailed again.
+- `sim.hosting` turns it all on; it is off by default for older tests and playtests.
+
+Next: seasons (goal, review, stopping point).

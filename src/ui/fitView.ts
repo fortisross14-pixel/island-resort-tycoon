@@ -1,3 +1,4 @@
+import { neighbourGuide } from './boatView';
 import { PLURAL, TYPES, fitsOf, tipsFor } from '../sim/fit';
 import { MATCH_BASE, NEARBY_TILES, ROOM_CLASSES, WISHES, WISH_MET, WISH_UNMET, type MatchNote, type Verdict, type Wish } from '../sim/match';
 import { GUEST_TYPES, type GuestType, type Sim } from '../sim/sim';
@@ -70,5 +71,6 @@ export function guideHtml(): string {
   }).join('');
   return `<b>What guests want</b>
     <p>A match starts at ${MATCH_BASE}: right class +10, each wish near the room +${WISH_MET}, each one missing −${Math.abs(WISH_UNMET)}. It's how happy they start their stay. Near means within ${NEARBY_TILES} steps of path.</p>
+    ${neighbourGuide()}
     <table class="guide"><thead><tr><th></th><th>Room</th><th>A night</th><th>May ask for</th></tr></thead><tbody>${rows}</tbody></table>`;
 }

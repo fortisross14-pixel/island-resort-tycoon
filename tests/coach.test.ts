@@ -24,7 +24,8 @@ describe('the guide', () => {
   it('leaves out what a resort does not have', () => {
     const l = steps('business');
     const sandbox = { ...start, hasResearch: false, hasGoals: false };
-    expect(nextStep(l, 3, sandbox, sandbox)).toBe(l.length);
+    const research = l.findIndex((x) => x.text === 'Open Research');
+    expect(nextStep(l, research, sandbox, sandbox)).toBe(l.length);
     expect(nextStep(steps('happy'), 0, start, start)).toBe(2);
   });
 
@@ -40,7 +41,8 @@ describe('the guide', () => {
   it('does not count what was there before the lesson', () => {
     const had = { ...start, decor: 9, fun: 2, rooms: 3 };
     const l = steps('happy');
-    expect(nextStep(l, 4, had, had)).toBe(4);
-    expect(nextStep(l, 4, { ...had, decor: 11 }, had)).toBe(5);
+    const at = l.findIndex((x) => x.text.startsWith('Place two decorations'));
+    expect(nextStep(l, at, had, had)).toBe(at);
+    expect(nextStep(l, at, { ...had, decor: 11 }, had)).toBe(at + 1);
   });
 });

@@ -1,5 +1,6 @@
 import { BUILDINGS, footprint, type BuildingKind, type Rotation } from './buildings';
 import { VENUES } from './needs';
+import { boatParties } from './boats';
 import { NODES } from './research';
 import { Sim, type NightReport } from './sim';
 import { WELCOME_LEVELS, World, type Tile } from './world';
@@ -47,6 +48,8 @@ export interface RunOptions {
   mission?: string;
   /** Weather, spots, events and upgrades, as in the real game (Pass 9). */
   living?: boolean;
+  /** Hearts, boats and neighbours, as in the real game (Pass 18). The bot places guests itself and books boats. */
+  hosting?: boolean;
 }
 
 /** A mission's opening: a spine north from the dock, a walk along the shore, two Basic Rooms and a Snack Bar. */
@@ -94,6 +97,22 @@ export class Bot {
     return this.sim.world;
   }
 
+  /** Give everyone waiting their best free room by hand. */
+  greet(): void {
+    for (const g of this.sim.queue) {
+      const best = this.sim.bestRoom(g);
+      if (best) this.sim.checkIn(g.id, best.room.id);
+    }
+  }
+
+  /** Book the biggest boats it has hearts and beds for. */
+  bookBoats(beds: number): number {
+    let coming = 0;
+    for (const b of [...this.sim.boatOffers].sort((x, y) => boatParties(y) - boatParties(x)))
+      if (boatParties(b) + coming <= Math.max(4, beds * 0.8) && this.sim.bookBoat(b.id).ok) coming += boatParties(b);
+    return coming;
+  }
+
   nightly(r: NightReport): void {
     const sim = this.sim;
     // Research: cheapest available topic first, but packs and furniture it never builds with last.
@@ -106,7 +125,7 @@ export class Bot {
     const rooms = this.w.buildings.filter((b) => sim.isRoom(b));
     const capacity = rooms.reduce((s, b) => s + sim.capacity(b), 0);
     // Pass 8: stays are 5–30 nights, so each room takes two or three parties a month.
-    const demand = Math.ceil(r.nextArrivals / 2.5);
+    const demand = Math.ceil((r.nextArrivals + (sim.hosting ? this.bookBoats(capacity) : 0)) / 2.5);
     const housed = sim.guests.filter((g) => g.roomId !== null && !g.leaving).length;
     const freeTomorrow = capacity - housed + r.checkingOut;
 
@@ -311,9 +330,11 @@ export function runPlaytest(opts: RunOptions): { log: DayLog[]; analysis: Analys
     sim.living = true;
     sim.startLife((opts.seed ?? 1) * 7919);
   }
+  sim.hosting = !!opts.hosting;
   sim.startScenario(scenario);
   sim.pauseAtNight = true;
-  sim.autoCheckIn = true; // the bot always places guests in their best room
+  // The bot always places guests in their best room; an untouched resort leaves that to the desk.
+  sim.autoCheckIn = !opts.hosting || opts.strategy === 'starter';
   const bot = opts.strategy === 'bot' ? new Bot(sim) : null;
   if (mission) buildIslandStarter(w, bot ?? new Bot(sim));
   else buildStarter(w);
@@ -346,7 +367,10 @@ export function runPlaytest(opts: RunOptions): { log: DayLog[]; analysis: Analys
     }
   });
   for (let day = 1; day <= opts.days; day++) {
-    for (let i = 0; !sim.night && i < 400000; i++) sim.step();
+    for (let i = 0; !sim.night && i < 400000; i++) {
+      sim.step();
+      if (!sim.autoCheckIn && i % 20 === 0) bot?.greet();
+    }
     const r = sim.night!;
     const housedNow = sim.guests.filter((g) => g.roomId !== null);
     log.push({
