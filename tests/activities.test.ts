@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activityOf, canStepOn, landmarksOn, routeQuality, routeStarts, tripMinutes } from '../src/sim/activities';
+import type { BuildingKind } from '../src/sim/buildings';
 import { SECONDS_PER_GAME_HOUR, Sim, TICK } from '../src/sim/sim';
 import { World, type Tile } from '../src/sim/world';
 import { coconutWorld } from './coconut';
@@ -33,17 +34,22 @@ function routeTo(w: World, hubId: number, goal: Tile): Tile[] | null {
   return null;
 }
 
+/** Build at a tile if a path reaches it there. */
+function byPath(w: World, kind: BuildingKind, x: number, y: number) {
+  return w.accessTiles(w.footprintTiles(kind, x, y, 0)).length ? w.placeBuilding(kind, x, y, 0) : { ok: false as const, building: undefined };
+}
+
 /** Coconut Key with a small resort, a Trail Hut and an Excursion Pier. */
 function resort(): { w: World; hut: number; pier: number } {
   const w = coconutWorld(100000, true);
   let rooms = 0;
-  for (let y = 9; y < 15 && rooms < 4; y++) for (let x = 3; x < 20 && rooms < 4; x++) if (w.placeBuilding('basicRooms', x, y, 0).ok) rooms++;
+  for (let y = 9; y < 15 && rooms < 4; y++) for (let x = 3; x < 20 && rooms < 4; x++) if (byPath(w, 'basicRooms', x, y).ok) rooms++;
   for (const k of ['snackBar', 'buffet'] as const) {
     let ok = false;
-    for (let y = 9; y < 15 && !ok; y++) for (let x = 3; x < 20 && !ok; x++) ok = w.placeBuilding(k, x, y, 0).ok;
+    for (let y = 9; y < 15 && !ok; y++) for (let x = 3; x < 20 && !ok; x++) ok = byPath(w, k, x, y).ok;
   }
   let hut = 0;
-  for (let y = 9; y < 14 && !hut; y++) for (let x = 7; x < 16 && !hut; x++) hut = w.placeBuilding('trailHut', x, y, 0).building?.id ?? 0;
+  for (let y = 9; y < 14 && !hut; y++) for (let x = 7; x < 16 && !hut; x++) hut = byPath(w, 'trailHut', x, y).building?.id ?? 0;
   const pier = w.placeBuilding('excursionPier', 13, 17, 0).building?.id ?? 0;
   expect(hut).toBeGreaterThan(0);
   expect(pier).toBeGreaterThan(0);

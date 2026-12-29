@@ -51,6 +51,7 @@ src/
     strokes.ts     tidies what you draw into a path
     placing.ts     where a building snaps to beside a path
     mainBuilding.ts  the hotel you design: walls, rooms, furniture, floors
+    designs.ts     room designs: layout, class, cost, versions, stamping into the hotel
     modules.ts     bolt-ons (balconies, water slide, terrace…)
     spots.ts       spot stars and building combos
     weather.ts     each month's weather, worked out from the resort's seed

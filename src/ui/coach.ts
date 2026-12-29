@@ -27,7 +27,7 @@ interface Step {
 
 const STEPS: Step[] = [
   { text: 'Tap Build, pick Paths, then draw a footpath from the dock', target: 'build', done: (s) => s.newPaths >= 3 },
-  { text: 'Build a Basic Room beside your path (Rooms)', target: 'build', done: (s) => s.rooms >= 1 },
+  { text: 'In Rooms, pick Basic and put it beside your path', target: 'build', done: (s) => s.rooms >= 1 },
   { text: 'Guests get hungry: add a Snack Bar (Food)', target: 'build', done: (s) => s.food >= 1 },
   { text: 'Press play. The ferry docks early in the month', target: 'play', done: (s) => s.arrived },
   { text: 'Open Guests and drag a party onto a room', target: 'guests', done: (s) => s.checkedIn >= 1 },

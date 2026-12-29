@@ -3,6 +3,8 @@ import { ROLES, ROLE_JOBS, ROLE_NAMES, type Role } from '../sim/staff';
 import { MAINTENANCE_EFFECT, MAINTENANCE_LEVELS, MAINTENANCE_NAMES, type MaintenanceLevel } from '../sim/ratings';
 import { yearOf } from '../sim/calendar';
 import { BUILDINGS, BUILDING_KINDS, CLASHES, DECOR_THEMES, PATH_COST, QUALITY_NAMES, RATING_CATEGORIES, RATING_NAMES, THEME_NAMES, type BuildingKind, type DecorTheme, type RatingCategory } from '../sim/buildings';
+import { LODGES } from '../sim/designs';
+import { MAIN_MIN, SHELL_TILE } from '../sim/mainBuilding';
 import { nodeFor } from '../sim/research';
 import { WISHES, verdictOf, type Match, type Wish } from '../sim/match';
 import { PLURAL, meantFor } from '../sim/fit';
@@ -14,7 +16,30 @@ import { LIKES } from '../sim/ratings';
 import { tabsHtml, treeHtml } from './researchTree';
 import { GUEST_TYPES, PATIENCE_SECONDS, type Guest } from '../sim/sim';
 
-export type TrayItem = BuildingKind | 'path' | 'land' | 'bulldoze' | 'beach';
+export type DesignItem = `design:${number}`;
+export type TrayItem = BuildingKind | 'path' | 'land' | 'bulldoze' | 'beach' | 'designer' | DesignItem;
+
+/** The design a card builds, or null. */
+export const designId = (item: TrayItem): number | null => (item.startsWith('design:') ? Number(item.slice(7)) : null);
+
+/** A room design's card in the build tray (Pass 13). */
+export interface DesignCard {
+  id: number;
+  name: string;
+  /** The building it goes up as, for the picture. */
+  kind: BuildingKind;
+  cls: number;
+  /** "3 × 2 tiles · comfort 5". */
+  size: string;
+  cost: number;
+  rate: number;
+  affordable: boolean;
+  lock: string | null;
+  /** Rooms standing from an older version. */
+  outdated: number;
+}
+
+const OTHER_NAMES = { path: 'Footpath', land: 'Buy land', bulldoze: 'Bulldoze', beach: 'Beach area', designer: 'Room designer' };
 
 /** One activity hub in the Plan sheet (Pass 4 step 3). */
 export interface PlanRow {
@@ -49,6 +74,9 @@ export interface FinanceData {
 }
 
 export interface HudHandlers {
+  /** Another menu was opened: whatever was picked to build is put down. */
+  onMenu(): void;
+  onEditDesign(id: number): void;
   onStaffOffer(role: Role): void;
   onHire(role: Role, index: number): void;
   onFire(workerId: number): void;
@@ -136,7 +164,8 @@ function peopleIcon(g: Guest): string {
 /** 0 = paused. */
 export type Speed = 0 | 1 | 2 | 4;
 
-const ICONS: Record<TrayItem, string> = {
+const ICONS: Record<Exclude<TrayItem, DesignItem>, string> = {
+  designer: '<svg viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="2" fill="#fff4e2" stroke="#1d8a86" stroke-width="2"/><path d="M3 13h26M12 5v22" stroke="#1d8a86" stroke-width="1" opacity=".45"/><rect x="5" y="15" width="6" height="10" rx="1.5" fill="#ff7a59"/><rect x="5" y="15" width="6" height="3" rx="1" fill="#fff"/><path d="M15 23.5l8.5-8.5 3 3-8.5 8.5-3.6.6z" fill="#f5b82e" stroke="#8a5a00" stroke-width=".8"/></svg>',
   mainBuilding: '<svg viewBox="0 0 32 32"><rect x="4" y="9" width="24" height="19" fill="#fff4e2"/><rect x="3" y="6" width="26" height="4" fill="#e0704f"/><rect x="7" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="12" width="4" height="4" fill="#3b6e8f"/><rect x="7" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="21" y="18" width="4" height="4" fill="#3b6e8f"/><rect x="14" y="20" width="4" height="8" fill="#3fa7a0"/></svg>',
   hotelRooms: '',
   hotelComfort: '',
@@ -273,7 +302,8 @@ const CATEGORIES: Array<{ id: Category; label: string }> = [
 
 export function categoryOf(item: TrayItem): Category {
   if (item === 'path' || item === 'land' || item === 'bulldoze' || item === 'beach') return 'paths';
-  return BUILDINGS[item].family as Category;
+  if (item === 'designer' || designId(item) !== null) return 'rooms';
+  return BUILDINGS[item as BuildingKind].family as Category;
 }
 
 type DecorTopic = DecorTheme | 'basics';
@@ -377,10 +407,10 @@ export class Hud {
       <div class="banner" data-banner aria-live="polite"></div>
       <div class="hint glass" data-hint></div>
       <div class="tools" data-tools>
-        <button class="tool glass" data-rotate aria-label="Rotate (R)" title="Rotate (R)">${UI.rotate}</button>
-        <button class="tool glass" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)">${UI.undo}</button>
-        <button class="tool glass" data-demolish aria-label="Bulldoze (X)" title="Bulldoze (X): buildings, paths, jungle and rock">${UI.trash}</button>
-        <button class="tool done" data-cancel aria-label="Stop building (Esc or right click)" title="Stop building (Esc or right click)">${UI.close}</button>
+        <button class="tool glass" data-rotate aria-label="Rotate (R)" title="Rotate (R)">${UI.rotate}<b>Turn</b></button>
+        <button class="tool glass" data-undo aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)">${UI.undo}<b>Undo</b></button>
+        <button class="tool glass" data-demolish aria-label="Bulldoze (X)" title="Bulldoze (X): buildings, paths, jungle and rock">${UI.trash}<b>Bulldoze</b></button>
+        <button class="tool stop" data-cancel aria-label="Stop building (Esc or right click)" title="Stop building (Esc or right click)">${UI.close}<b>Cancel</b></button>
       </div>
       <section class="sheet glass" data-sheet hidden>
         <div class="pane" data-pane="build">
@@ -494,7 +524,10 @@ export class Hud {
     });
     q('[data-cats]').addEventListener('click', (e) => {
       const c = (e.target as HTMLElement).closest<HTMLElement>('[data-cat]');
-      if (c) this.setCategory(c.dataset.cat as Category);
+      if (!c) return;
+      // Looking at other things to build puts down what you had picked.
+      if (!c.classList.contains('on')) h.onMenu();
+      this.setCategory(c.dataset.cat as Category);
     });
     q('[data-topics]').addEventListener('click', (e) => {
       const c = (e.target as HTMLElement).closest<HTMLElement>('[data-topic]');
@@ -502,12 +535,19 @@ export class Hud {
       this.topic = c.dataset.topic as DecorTopic;
       this.setCategory('decor');
     });
-    q('[data-menu]').addEventListener('click', () => this.toggleMenu());
+    q('[data-menu]').addEventListener('click', () => {
+      h.onMenu();
+      this.toggleMenu();
+    });
     q('[data-sky]').addEventListener('click', () => {
+      h.onMenu();
       const pop = q('[data-skypop]');
       pop.hidden = !pop.hidden;
     });
-    q('[data-ratings]').addEventListener('click', () => this.toggleRatings());
+    q('[data-ratings]').addEventListener('click', () => {
+      h.onMenu();
+      this.toggleRatings();
+    });
     q('[data-maint]').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-level]');
       if (b) h.onMaintenance(b.dataset.level as MaintenanceLevel);
@@ -533,7 +573,10 @@ export class Hud {
     this.undoBtn.addEventListener('click', () => h.onUndo());
     q('[data-cancel]').addEventListener('click', () => h.onCancel());
     this.infoPop.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('[data-close]')) this.hideInfo();
+      const t = e.target as HTMLElement;
+      const edit = t.closest<HTMLElement>('[data-editdesign]');
+      if (edit) h.onEditDesign(Number(edit.dataset.editdesign));
+      if (edit || t.closest('[data-close]')) this.hideInfo();
     });
     document.addEventListener('pointerdown', (e) => {
       const t = e.target as HTMLElement;
@@ -545,56 +588,90 @@ export class Hud {
       if (!rp.hidden && !t.closest('[data-ratingspop]') && !t.closest('[data-ratings]')) this.toggleRatings(false);
     });
 
-    const cardsEl = q<HTMLElement>('[data-cards]');
-    const items: TrayItem[] = ['path', 'land', 'beach', 'bulldoze', ...BUILDING_KINDS.filter((k) => !BUILDINGS[k].auto)];
-    for (const item of items) {
-      const b = document.createElement('button');
-      b.className = 'card';
-      b.dataset.cat = categoryOf(item);
-      const name = item === 'path' ? 'Footpath' : item === 'land' ? 'Buy land' : item === 'bulldoze' ? 'Bulldoze' : item === 'beach' ? 'Beach area' : BUILDINGS[item].name;
-      const price = item === 'path' ? `${PATH_COST}` : item === 'land' ? '' : item === 'bulldoze' ? '150+' : item === 'beach' ? 'free' : fmt(BUILDINGS[item].cost);
-      b.setAttribute('aria-label', name);
-      b.title = name;
-      b.innerHTML = `<span class="icon">${ICONS[item]}</span><span class="price">${UI.coin}<span data-price>${price}</span></span><span class="i" role="button" aria-label="About ${name}" tabindex="-1">${UI.info}</span><span class="lockmark">${UI.lock}</span>`;
-      let press = 0;
-      b.addEventListener('pointerdown', (e) => {
-        if ((e.target as HTMLElement).closest('.i')) return;
-        e.preventDefault();
-        // Long-press shows the details instead of picking the tool.
-        const x = e.clientX;
-        const y = e.clientY;
-        press = window.setTimeout(() => {
-          press = 0;
-          this.showInfo(item);
-        }, 450);
-        const cancel = (ev: PointerEvent) => {
-          if (ev.type === 'pointermove' && Math.hypot(ev.clientX - x, ev.clientY - y) < 8) return;
-          clearTimeout(press);
-          window.removeEventListener('pointermove', cancel);
-          window.removeEventListener('pointerup', cancel);
-        };
-        window.addEventListener('pointermove', cancel);
-        window.addEventListener('pointerup', cancel);
-        h.onTrayDown(item, e);
-      });
-      b.querySelector('.i')!.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (this.infoFor === item && !this.infoPop.hidden) this.hideInfo();
-        else this.showInfo(item);
-      });
-      b.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          h.onTraySelect(item);
-        }
-        if (e.key === 'i') this.showInfo(item);
-      });
-      cardsEl.appendChild(b);
-      this.cards.set(item, b);
+    for (const item of ['path', 'land', 'beach', 'bulldoze', 'designer', ...BUILDING_KINDS.filter((k) => !BUILDINGS[k].auto && !LODGES.includes(k))] as Array<Exclude<TrayItem, DesignItem>>) {
+      const name = item in OTHER_NAMES ? OTHER_NAMES[item as keyof typeof OTHER_NAMES] : BUILDINGS[item as BuildingKind].name;
+      const price = item === 'path' ? `${PATH_COST}` : item === 'land' || item === 'designer' ? '' : item === 'bulldoze' ? '150+' : item === 'beach' ? 'free' : item === 'mainBuilding' ? `${fmt(MAIN_MIN * MAIN_MIN * SHELL_TILE)}+` : fmt(BUILDINGS[item].cost);
+      this.addCard(item, name, ICONS[item], price);
     }
     this.setCategory('rooms');
+    // The tools (Cancel above all) sit clear of the sheet, whatever its height.
+    new ResizeObserver(() => {
+      if (this.sheet.offsetHeight) root.style.setProperty('--sheet-h', `${this.sheet.offsetHeight}px`);
+    }).observe(this.sheet);
   }
+
+  /** A card in the build tray: picture, name and price. */
+  private addCard(item: TrayItem, name: string, icon: string, price: string): HTMLElement {
+    const b = document.createElement('button');
+    b.className = 'card';
+    b.dataset.cat = categoryOf(item);
+    b.setAttribute('aria-label', name);
+    b.title = name;
+    b.innerHTML = `<span class="icon">${icon}</span><b class="cname">${name}</b><span class="price">${item === 'designer' ? 'Your rooms' : `${UI.coin}<span data-price>${price}</span>`}</span><span class="i" role="button" aria-label="About ${name}" tabindex="-1">${UI.info}</span><span class="lockmark">${UI.lock}</span>`;
+    let press = 0;
+    b.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('.i')) return;
+      e.preventDefault();
+      // Long-press shows the details instead of picking the tool.
+      const x = e.clientX;
+      const y = e.clientY;
+      press = window.setTimeout(() => {
+        press = 0;
+        this.showInfo(item);
+      }, 450);
+      const cancel = (ev: PointerEvent) => {
+        if (ev.type === 'pointermove' && Math.hypot(ev.clientX - x, ev.clientY - y) < 8) return;
+        clearTimeout(press);
+        window.removeEventListener('pointermove', cancel);
+        window.removeEventListener('pointerup', cancel);
+      };
+      window.addEventListener('pointermove', cancel);
+      window.addEventListener('pointerup', cancel);
+      this.handlers.onTrayDown(item, e);
+    });
+    b.querySelector('.i')!.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.infoFor === item && !this.infoPop.hidden) this.hideInfo();
+      else this.showInfo(item);
+    });
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.handlers.onTraySelect(item);
+      }
+      if (e.key === 'i') this.showInfo(item);
+    });
+    this.root.querySelector<HTMLElement>('[data-cards]')!.appendChild(b);
+    this.cards.set(item, b);
+    return b;
+  }
+
+  private designs: DesignCard[] = [];
+
+  /** The room designs lead the Rooms tab, cheapest first as you made them (Pass 13). */
+  setDesigns(list: DesignCard[]): void {
+    if (JSON.stringify(list) === JSON.stringify(this.designs)) return;
+    this.designs = list;
+    const active = [...this.cards].find(([, c]) => c.classList.contains('active'))?.[0];
+    for (const [item, c] of this.cards)
+      if (designId(item) !== null) {
+        c.remove();
+        this.cards.delete(item);
+      }
+    const before = this.cards.get('designer')!;
+    for (const d of list) {
+      const item: DesignItem = `design:${d.id}`;
+      const c = this.addCard(item, d.name, ICONS[d.kind], fmt(d.cost));
+      before.before(c);
+      c.hidden = this.category !== 'rooms';
+      c.classList.toggle('poor', !d.affordable);
+      c.classList.toggle('active', item === active);
+      if (d.outdated) c.insertAdjacentHTML('beforeend', `<b class="newer" title="${d.outdated} rooms can be updated">↑</b>`);
+      this.setLocked(item, d.lock);
+    }
+  }
+
 
   // ---------- top bar ----------
 
@@ -743,18 +820,29 @@ export class Hud {
     const p = this.infoPop;
     p.classList.remove('wide');
     let html: string;
-    if (item === 'path') html = `<b>Footpath</b><p>Drag from an existing path. Guests walk on paths, and every building must touch one.</p><dl><dt>Cost</dt><dd>${UI.coin}${PATH_COST} a tile</dd></dl>`;
+    if (item === 'path') html = `<b>Footpath</b><p>Drag from an existing path. Guests walk on paths. A building without one shows a red sign and stays empty until a path reaches it.</p><dl><dt>Cost</dt><dd>${UI.coin}${PATH_COST} a tile</dd></dl>`;
     else if (item === 'land') html = `<b>Buy land</b><p>Tap a plot next to your land. Bigger plots cost more, and each one costs more than the last.</p>`;
     else if (item === 'beach')
       html = `<b>Beach area</b><p>Mark your sand as beach. Beach buildings (lifeguard tower, changing rooms, umbrellas…) go on it, inland ones stay off it. Guests come for fun and comfort if a path touches it; a lifeguard on duty matters.</p>`;
     else if (item === 'bulldoze')
       html = `<b>Bulldoze</b><p>Clear a tile: buildings and paths give half their cost back; jungle (${UI.coin}150) and rock (${UI.coin}400) become grass. Landmarks stay.</p>`;
-    else {
-      const d = BUILDINGS[item];
+    else if (item === 'designer') html = `<b>Room designer</b><p>Lay out your own rooms, name them and set a price a night. Build them here, or inside the Main Building.</p>`;
+    else if (designId(item) !== null) {
+      const d = this.designs.find((x) => x.id === designId(item));
+      if (!d) return;
+      const def = BUILDINGS[d.kind];
+      html = `<b>${d.name}</b><p>A building with two rooms of your design.</p>
+        <dl><dt>Class</dt><dd>${className(d.cls)} ${classStars(d.cls)}</dd><dt>Room</dt><dd>${d.size}</dd><dt>Meant for</dt><dd>${meantFor(d.kind).map((t) => PLURAL[t]).join(', ')}</dd>
+        <dt>A night</dt><dd>${UI.coin}${d.rate}</dd><dt>Cost</dt><dd>${UI.coin}${fmt(d.cost)}</dd><dt>Upkeep</dt><dd>${UI.coin}${def.upkeep} a day</dd></dl>
+        ${d.lock ? `<p class="locked">${UI.lock} ${d.lock}</p>` : ''}
+        ${d.outdated ? `<p>${d.outdated} older room${d.outdated === 1 ? '' : 's'} can be updated.</p>` : ''}
+        <button class="edit" data-editdesign="${d.id}">Change this design</button>`;
+    } else {
+      const d = BUILDINGS[item as BuildingKind];
       const lock = this.cards.get(item)?.dataset.lock;
-      const node = nodeFor(item);
+      const node = nodeFor(item as BuildingKind);
       html = `<b>${d.name}</b><p>${d.blurb}${d.coast ? '. Must touch the shore.' : '.'}</p>
-        <dl>${d.family === 'rooms' && !d.component && item !== 'mainBuilding' ? `<dt>Class</dt><dd>${className(d.quality)} ${classStars(d.quality)}</dd><dt>Meant for</dt><dd>${meantFor(item).map((t) => PLURAL[t]).join(', ')}</dd><dt>Earns</dt><dd>${UI.coin}${ROOM_BASE_RATE[d.quality]} a night</dd>` : `<dt>Class</dt><dd>${QUALITY_NAMES[d.quality]}</dd>`}<dt>Size</dt><dd>${d.w} × ${d.h}</dd>
+        <dl>${d.family === 'rooms' && !d.component && item !== 'mainBuilding' ? `<dt>Class</dt><dd>${className(d.quality)} ${classStars(d.quality)}</dd><dt>Meant for</dt><dd>${meantFor(item as BuildingKind).map((t) => PLURAL[t]).join(', ')}</dd><dt>Earns</dt><dd>${UI.coin}${ROOM_BASE_RATE[d.quality]} a night</dd>` : `<dt>Class</dt><dd>${QUALITY_NAMES[d.quality]}</dd>`}<dt>Size</dt><dd>${d.w} × ${d.h}</dd>
         <dt>Cost</dt><dd>${UI.coin}${fmt(d.cost)}</dd><dt>Upkeep</dt><dd>${UI.coin}${d.upkeep} a day</dd></dl>
         ${lock ? `<p class="locked">${UI.lock} ${lock}${node ? ` (${node.cost} points)` : ''}</p>` : ''}`;
     }
@@ -1138,7 +1226,7 @@ export class Hud {
               return `<button class="slot ${r.slots[sl] ? 'on' : ''}" data-slot="${sl}" data-hub="${r.hubId}" aria-pressed="${r.slots[sl]}" ${r.blocked ? 'disabled' : ''}>${label}</button>`;
             }).join('');
             const q = r.blocked ? `<span class="warn">${r.blocked}</span>` : `<span>Quality <b>${r.quality}</b> · ${UI.coin}${r.price} each</span>`;
-            return `<div class="card plan"><button class="plan-head" data-open="${r.hubId}"><span class="icon">${ICONS[r.icon]}</span><span><b>${r.activity}</b>${q}</span></button><div class="slots">${slots}</div></div>`;
+            return `<div class="card plan"><button class="plan-head" data-open="${r.hubId}"><span class="icon">${ICONS[r.icon as BuildingKind]}</span><span><b>${r.activity}</b>${q}</span></button><div class="slots">${slots}</div></div>`;
           })
           .join('')
       : '<p class="empty">Build a Trail Hut or Yoga Deck (Fun) to plan activities.</p>';
@@ -1169,7 +1257,9 @@ export class Hud {
     this.tools.classList.toggle('show', item !== null);
     // Drawing a route ends with ✓ (keep it); every other tool stops with ✕.
     const cancel = this.tools.querySelector<HTMLButtonElement>('[data-cancel]')!;
-    cancel.innerHTML = item === 'route' ? UI.check : UI.close;
+    cancel.innerHTML = item === 'route' ? `${UI.check}<b>Save</b>` : `${UI.close}<b>Cancel</b>`;
+    cancel.classList.toggle('stop', item !== 'route');
+    cancel.classList.toggle('done', item === 'route');
     const label = item === 'route' ? 'Finish the route (Enter)' : 'Stop building (Esc or right click)';
     cancel.setAttribute('aria-label', label);
     cancel.title = label;

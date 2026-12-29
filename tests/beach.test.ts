@@ -35,16 +35,17 @@ describe('the beach area (Pass 5)', () => {
     expect(w.setBeach(grass!.x, grass!.y, true)).toEqual({ ok: false, reason: 'A beach needs sand' });
   });
 
-  it('beach buildings go on it, inland ones stay off it, and beach services need a path to the beach', () => {
+  it('beach buildings go on it, inland ones stay off it, and beach services wait for a path to the beach', () => {
     const { w } = resort();
     expect(w.canPlaceBuilding('basicRooms', 8, 15, 0)).toEqual({ ok: false, reason: 'Not on the beach area' });
     expect(w.canPlaceBuilding('lifeguardTower', 13, 14, 0)).toEqual({ ok: false, reason: 'Goes on the beach area' });
     expect(w.placeBuilding('lifeguardTower', 10, 16, 0).ok).toBe(true);
     expect(w.placeBuilding('umbrella', 10, 17, 0).ok).toBe(true);
-    // A beach no path reaches can't be served yet.
+    // A beach no path reaches can't be served yet, whatever stands on it.
     const lone = World.onIsland(islandLayout('coconutKey', true), 50000);
     lone.setBeach(13, 16, true);
-    expect(lone.canPlaceBuilding('lifeguardTower', 13, 16, 0)).toEqual({ ok: false, reason: 'Lay a path to the beach first' });
+    const tower = lone.placeBuilding('lifeguardTower', 13, 16, 0).building!;
+    expect(lone.hasPath(tower)).toBe(false);
   });
 
   it('guests spend time on the beach; towels and lockers earn a little', () => {

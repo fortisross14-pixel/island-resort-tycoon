@@ -40,6 +40,7 @@ import {
   type Side,
   type Use,
 } from '../sim/mainBuilding';
+import { outdatedRooms, stampDesign, designClass, roomCost, type RoomDesign, type Turn } from '../sim/designs';
 import type { GuestType } from '../sim/sim';
 import { pickFit } from './fitView';
 import { NODES } from '../sim/research';
@@ -53,6 +54,11 @@ export interface InteriorHandlers {
   onEdit(next: Interior, exact?: number): Done;
   onResize(side: Side, by: 1 | -1): Done;
   onPrice(wingId: number, step: PriceStep): void;
+  /** The price of a night: a design's, or a class's for rooms without one. */
+  onRate(cls: number, design: number | undefined, step: PriceStep): void;
+  /** Bring rooms up to their designs. */
+  onUpdateRooms(): void;
+  onDesigner(): void;
   onClose(): void;
 }
 
@@ -76,16 +82,20 @@ export interface InteriorView {
   has(topic: string): boolean;
   wings: WingInfo[];
   /** Who a class of bedroom suits, and why. */
-  fit(cls: number): string;
+  fit(cls: number, design?: number): string;
+  designs: RoomDesign[];
+  /** Rooms behind their design, and what updating them costs; null when there are none. */
+  updates: { done: number; stuck: number; cost: number } | null;
+  rate(cls: number, design?: number): { step: PriceStep; prices: number[] };
 }
 
-type Tool = { t: 'look' } | { t: 'wall' } | { t: 'unwall' } | { t: 'door' } | { t: 'stairs' } | { t: 'room'; use: Use } | { t: 'item'; kind: ItemKind } | { t: 'take' };
+type Tool = { t: 'look' } | { t: 'wall' } | { t: 'unwall' } | { t: 'door' } | { t: 'stairs' } | { t: 'room'; use: Use } | { t: 'design'; id: number } | { t: 'item'; kind: ItemKind } | { t: 'take' };
 type Tab = 'walls' | 'rooms' | 'items' | 'size';
 
 const USE_ICON: Record<Use, string> = {
   hall: '🚪', bedroom: '🛏️', reception: '🛎️', buffet: '🍲', restroom: '🚻', lounge: '🛋️', bar: '🍹', italian: '🍝', seafood: '🦞', asian: '🍜', fine: '🍷', gym: '🏋️', spa: '💆', shop: '🎁',
 };
-const ITEM_ICON: Record<ItemKind, string> = {
+export const ITEM_ICON: Record<ItemKind, string> = {
   bed: '🛏️', bath: '🛁', wardrobe: '🚪', desk: '🪑', sofa: '🛋️', tv: '📺', minibar: '🧊', jacuzzi: '♨️', table: '🍽️', food: '🍲', drink: '🥤', dessert: '🍰', kitchen: '👨‍🍳', barCounter: '🍸', piano: '🎹', stall: '🚽', sink: '🚰', counter: '🛎️', machine: '🏋️', massage: '💆', shelf: '🛍️', plant: '🪴',
 };
 const TABS: Array<[Tab, string]> = [['walls', 'Walls'], ['rooms', 'Rooms'], ['items', 'Furniture'], ['size', 'Building']];
@@ -262,6 +272,9 @@ export class InteriorEditor {
       this.level = Number(d.level);
       return this.render();
     }
+    if (d.design) return this.setTool({ t: 'design', id: Number(d.design) });
+    if ('designer' in d) return this.h.onDesigner();
+    if ('updaterooms' in d) return this.h.onUpdateRooms();
     if (d.use) return this.setTool({ t: 'room', use: d.use as Use });
     if (d.item) return this.setTool({ t: 'item', kind: d.item as ItemKind });
     if (d.tool) return this.setTool({ t: d.tool } as Tool);
@@ -275,6 +288,10 @@ export class InteriorEditor {
     const room = this.picked();
     if ('unpick' in d) return this.pick(null);
     if (!room) return;
+    if (d.rate) {
+      this.h.onRate(room.cls, this.designOf(room)?.id, Number(d.rate) as PriceStep);
+      return this.render();
+    }
     if ('furnish' in d) return this.commit(furnish(v.interior, v.w, v.h, room.floor, room.cells[0], (x) => v.has(x), room.works ? Math.min(4, Math.max(this.level, room.cls + 1)) : this.level), undefined, 'Nothing more fits here, or it needs research');
     if ('moreitems' in d) {
       this.tab = 'items';
@@ -301,6 +318,10 @@ export class InteriorEditor {
   private pick(cell: number | null): void {
     this.pickedCell = cell;
     this.render();
+  }
+
+  private designOf(r: Room): RoomDesign | undefined {
+    return r.design && this.view!.designs.find((d) => d.id === r.design!.d);
   }
 
   private picked(): Room | null {
@@ -433,6 +454,12 @@ export class InteriorEditor {
         this.say(`${Math.abs(a.x - b.x) + 1} × ${Math.abs(a.y - b.y) + 1}${ok ? '' : `: needs ${USES[this.tool.use].min} tiles`}`, !ok);
         return s.setGhost({ ok, cells });
       }
+      case 'design': {
+        const r = c && this.stamp(c);
+        if (!r) return s.setGhost(null);
+        this.say(r.ok ? '' : r.reason, !r.ok);
+        return s.setGhost({ ok: r.ok, cells: r.cells });
+      }
       case 'item': {
         if (!c) return s.setGhost(null);
         const it = this.itemHere(this.tool.kind, c);
@@ -441,6 +468,13 @@ export class InteriorEditor {
       case 'take':
         return s.setGhost(c && { ok: false, cells: itemAt(v.interior, this.floor, c.x, c.y) ? [c.y * v.w + c.x] : [] });
     }
+  }
+
+  /** The picked design's room around a tile, turned so its door opens on a hallway. */
+  private stamp(c: { x: number; y: number }) {
+    const v = this.view!;
+    const d = this.tool.t === 'design' ? v.designs.find((k) => k.id === (this.tool as { id: number }).id) : undefined;
+    return d ? stampDesign(v.interior, v.w, v.h, this.floor, c.x, c.y, d, this.rot as Turn | null) : null;
   }
 
   private itemHere(kind: ItemKind, c: { x: number; y: number }): Item {
@@ -506,6 +540,12 @@ export class InteriorEditor {
         const r = this.h.onEdit(full);
         if (r.ok || r.reason !== 'Not enough coins' || full === next) return this.settled(full, r, done);
         return this.commit(next, done);
+      }
+      case 'design': {
+        const r = c && this.stamp(c);
+        if (!r) return;
+        if (!r.ok) return this.say(r.reason, true);
+        return this.commit(r.int, () => (this.pickedCell = r.cells[0]));
       }
       case 'item': {
         if (!c) return;
@@ -584,6 +624,7 @@ export class InteriorEditor {
       case 'door': return 'Tap a wall to add a door, or a door to close it';
       case 'stairs': return 'Tap where the stairs should go';
       case 'room': return this.tool.use === 'hall' ? 'Tap a room to turn it back into hallway' : `Drag a box for the ${USES[this.tool.use].name}, or tap a walled-off area`;
+      case 'design': return 'Tap where the room should go · R turns it';
       case 'item': return `Tap a tile for the ${ITEMS[this.tool.kind].name} · R turns it`;
       case 'take': return 'Tap furniture to take it out';
     }
@@ -622,7 +663,10 @@ export class InteriorEditor {
         this.chip('data-tool="stairs"', '🪜', 'Move stairs', 'All floors', t.t === 'stairs'),
       ].join('');
     if (this.tab === 'rooms')
-      return `<label class="int-fill"><input type="checkbox" data-fill ${this.fill ? 'checked' : ''}/> Furnish for me</label>` +
+      return `${v.updates ? `<button class="int-update" data-updaterooms><b>↑ Update ${v.updates.done + v.updates.stuck} room${v.updates.done + v.updates.stuck === 1 ? '' : 's'}</b><small>${v.updates.done ? (v.updates.cost < 0 ? `+${coins(v.updates.cost)} coins back` : `${coins(v.updates.cost)} coins`) : 'No space for the new size'}</small></button>` : ''}<h4 class="int-group">Your designs</h4>` +
+        v.designs.map((d) => this.chip(`data-design="${d.id}"`, '🛏️', d.name, `${d.w} × ${d.h} ${'◆'.repeat(designClass(d))} · from ${coins(roomCost(d))}`, t.t === 'design' && t.id === d.id)).join('') +
+        `<button class="tool-chip" data-designer><span>✏️</span><b>Room designer</b><small>Change or add</small></button><h4 class="int-group">Or draw a room</h4>` +
+        `<label class="int-fill"><input type="checkbox" data-fill ${this.fill ? 'checked' : ''}/> Furnish for me</label>` +
         (this.fill && t.t === 'room' && t.use === 'bedroom'
           ? `<div class="int-level" role="group" aria-label="How fancy">${CLASSES.map((c, i) => `<button data-level="${i + 1}" class="${this.level === i + 1 ? 'on' : ''}" aria-pressed="${this.level === i + 1}">${c.name}</button>`).join('')}<small>Suits: ${CLASSES[this.level - 1].suits.toLowerCase().replace('vips', 'VIPs')}</small></div>`
           : '') +
@@ -656,24 +700,32 @@ export class InteriorEditor {
     const next = bed ? CLASSES[r.cls] : undefined;
     const todo = next ? [r.area < next.area ? `${next.area} tiles` : '', !r.items.some((i) => i.kind === 'bath') ? 'a Bathroom' : '', r.comfort < next.comfort ? `${next.comfort - r.comfort} more comfort` : ''].filter(Boolean) : [];
     const parts = bed ? comfortOf(r) : [];
+    const design = bed ? this.designOf(r) : undefined;
+    const rate = bed && r.works ? v.rate(r.cls, design?.id) : null;
     const notes = bed ? (r.windows ? [] : ['🌑 No window']) : r.windows ? ['☀️ Daylight'] : [];
-    return `${head(bed ? `${c.name} Bedroom` : d.name, `${r.area} tiles${bed ? ` · comfort ${r.comfort}` : r.works && r.units > 1 ? ` · ${r.units}${r.use === 'restroom' ? ' stalls' : ' at a time'}` : ''}`)}
+    return `${head(design ? design.name : bed ? `${c.name} Bedroom` : d.name, `${design ? `${c.name} bedroom · ` : ''}${r.area} tiles${bed ? ` · comfort ${r.comfort}` : r.works && r.units > 1 ? ` · ${r.units}${r.use === 'restroom' ? ' stalls' : ' at a time'}` : ''}`)}
       ${r.works ? `<p class="int-stars">${(bed ? '◆' : '★').repeat(Math.round(r.quality))}<i>${(bed ? '◆' : '★').repeat((bed ? 4 : 5) - Math.round(r.quality))}</i></p>` : `<p class="int-warn">⚠ ${r.why}</p>`}
+      ${design && design.v > r.design!.v ? '<p class="int-next">↑ The design has changed since: update it from the Rooms tab.</p>' : ''}
+      ${rate ? `<div class="bprices" role="group" aria-label="Price a night">${rate.prices.map((p, i) => `<button data-rate="${i}" class="${i === rate.step ? 'on' : ''}" aria-pressed="${i === rate.step}"><span>${PRICE_STEPS[i].label}</span><b>${p}</b></button>`).join('')}</div>` : ''}
       ${next && r.works ? `<p class="int-next">${next.name} needs ${todo.join(', ') || 'a little more'}</p>` : ''}
       ${parts.length ? `<div class="why">${parts.map((p) => `<span class="${p.points > 0 ? 'ok' : 'no'}">${p.text} <b>${p.points > 0 ? '+' : '−'}${Math.abs(p.points)}</b></span>`).join('')}</div>` : ''}
       ${notes.length ? `<p class="int-notes">${notes.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
       ${wing?.prices.length ? `<div class="bprices">${PRICE_STEPS.map((p, i) => `<button data-price="${i}" data-wing="${wing.id}" class="${i === wing.price ? 'on' : ''}">${p.label}<b>${wing.prices[i]}</b></button>`).join('')}</div>` : ''}
       ${wing?.line ? `<p class="int-sub">${wing.line}</p>` : ''}
       <div class="int-acts"><button data-furnish>${next && r.works ? `Upgrade to ${CLASSES[Math.min(3, Math.max(this.level - 1, r.cls))].name}` : 'Furnish for me'}</button><button data-moreitems>Add furniture</button><button data-clear>Empty room</button></div>
-      ${bed && r.works ? v.fit(r.cls) : ''}`;
+      ${bed && r.works ? v.fit(r.cls, design?.id) : ''}`;
   }
 
   // ---------- room name tags ----------
 
+  /** Rooms on this floor that are behind their design. */
+  private old = new Set<number>();
+
   private labels(): void {
+    this.old = new Set(outdatedRooms(this.view!.interior, this.view!.w, this.view!.h, this.view!.designs).filter((r) => r.floor === this.floor).map((r) => r.cells[0]));
     this.q('[data-labels]').innerHTML = this.rooms
       .filter((r) => r.floor === this.floor && r.use !== 'hall')
-      .map((r) => `<span data-l="${r.cells[0]}" class="${r.works ? '' : 'bad'}">${r.works ? `${USE_ICON[r.use]}<b>${(r.use === 'bedroom' ? '◆' : '★').repeat(Math.round(r.quality))}</b>` : `⚠ <b>${r.why}</b>`}</span>`)
+      .map((r) => `<span data-l="${r.cells[0]}" class="${r.works ? '' : 'bad'}">${r.works ? `${this.old.has(r.cells[0]) ? '<b>↑</b>' : ''}${USE_ICON[r.use]}<b>${(r.use === 'bedroom' ? '◆' : '★').repeat(Math.round(r.quality))}</b>` : `⚠ <b>${r.why}</b>`}</span>`)
       .join('');
   }
 

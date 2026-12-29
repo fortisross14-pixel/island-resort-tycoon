@@ -214,7 +214,7 @@ describe('the Main Building plan (Pass 10)', () => {
 });
 
 describe('the Main Building in the resort', () => {
-  it('goes up on any island, on flat land you own beside a path', () => {
+  it('goes up on any island, on flat land you own, with or without a path', () => {
     expect(World.onIsland(islandLayout('coconutKey'), 50000).canPlaceMain(0, 0, 5, 5)).not.toMatchObject({ reason: 'Only on the bigger islands' });
     const { w } = withMain();
     expect(w.placeMain(1, 9, 4, 12)).toEqual({ ok: false, reason: 'One Main Building per resort' });
@@ -222,7 +222,7 @@ describe('the Main Building in the resort', () => {
     const d = fresh.dock;
     for (let y = d.y - 1; y >= 0; y--) fresh.placePath(d.x, y);
     expect(fresh.canPlaceMain(d.x + 1, 2, d.x + 3, 5)).toEqual({ ok: false, reason: 'At least 4×4 tiles' });
-    expect(fresh.canPlaceMain(d.x + 2, 2, d.x + 6, 5)).toEqual({ ok: false, reason: 'Must touch a path' });
+    expect(fresh.canPlaceMain(d.x + 2, 2, d.x + 6, 5)).toMatchObject({ ok: true });
     expect(fresh.canPlaceMain(d.x + 1, 2, d.x + 4, 5)).toMatchObject({ ok: true, cost: 16 * SHELL_TILE });
   });
 

@@ -106,9 +106,10 @@ export class InteriorScene {
         bar(1 + T, WALL, 0.02, '#d9b48a');
       }
     }
+    // A single room (the room designer) has none.
     const s = stairsCell(int);
     const [sx, sz] = this.at((s % w) + 0.5, Math.floor(s / w) + 0.5);
-    for (let n = 0; n < 5; n++) k.box(0.84, 0.07 + n * 0.08, 0.18, n % 2 ? P.wood : P.woodLight, sx, 0, sz + 0.36 - n * 0.18);
+    if (s >= 0) for (let n = 0; n < 5; n++) k.box(0.84, 0.07 + n * 0.08, 0.18, n % 2 ? P.wood : P.woodLight, sx, 0, sz + 0.36 - n * 0.18);
     for (const it of fl.items) k.g.add(this.placed(it));
     const all = mergeByMaterial(k.g);
     all.traverse((o) => {

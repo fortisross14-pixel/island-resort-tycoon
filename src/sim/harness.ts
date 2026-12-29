@@ -247,9 +247,16 @@ export class Bot {
       const { w, h } = footprint(kind, rot);
       for (let y = 0; y <= this.w.size - h; y++)
         for (let x = 0; x <= this.w.size - w; x++)
-          if (this.w.canPlaceBuilding(kind, x, y, rot).ok) return this.w.placeBuilding(kind, x, y, rot).ok;
+          if (this.w.canPlaceBuilding(kind, x, y, rot).ok && this.reached(kind, x, y, rot)) return this.w.placeBuilding(kind, x, y, rot).ok;
     }
     return false;
+  }
+
+  /** Beside a path, for whatever guests walk to. */
+  private reached(kind: BuildingKind, x: number, y: number, rot: Rotation): boolean {
+    const def = BUILDINGS[kind];
+    if (def.passive) return this.w.beachReached();
+    return def.family === 'decor' || this.w.accessTiles(this.w.footprintTiles(kind, x, y, rot)).length > 0;
   }
 
   /** Lay a few path tiles: a rib every 4 rows off existing paths, into owned land. */

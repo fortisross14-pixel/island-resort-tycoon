@@ -486,3 +486,16 @@ Feedback: it wasn't clear why some rooms are better, or better for some guests.
       deploy workflow's run number, so it goes up with every publish.
 - [x] **Look for a newer version.** Reads `version.json` (never cached), saves, and refreshes; it
       doesn't refresh if the save fails or the new page isn't there yet.
+
+## Pass 13 — Room designer ✅
+
+- [x] **Room designer.** Set a room's size, furnish it and watch its class change; name it and price
+      it (`designs.ts`, `ui/designer.ts`). Every resort starts with Basic, Comfort, Luxury and Suite.
+- [x] **Build from designs.** The design cards replace the four room buildings in the tray; its class
+      decides which building goes up. The Main Building stamps the same designs.
+- [x] **New versions.** Changing a design leaves standing rooms alone. An arrow marks them, and
+      updating costs the difference, or gives half of it back.
+- [x] **No path needed.** Anything can be built off the paths: a red sign shows until one reaches it,
+      and guests stay away. A path a building already uses still can't be taken from it.
+- [x] **Build menu.** Names on every card, and a labelled Cancel button. Any other menu, or the same
+      card again, puts down what you were building.

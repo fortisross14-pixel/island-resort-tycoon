@@ -299,7 +299,7 @@ export class WorldView {
       if (b.parentId !== undefined) continue;
       seen.add(b.id);
       const plan = b.kind === 'mainBuilding' ? JSON.stringify([b.size, b.interior]) : '';
-      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}|${plan}|${b.free ? `${b.free.x},${b.free.y},${b.free.a}` : ''}|${(b.modules ?? []).map((m) => m.kind + (m.side ?? '')).join()}`;
+      const key = `${b.kind}|${b.x}|${b.y}|${b.rot}|${b.floors ?? 1}|${b.elevator ? 1 : 0}|${b.level ?? 1}|${plan}|${b.plot ? `${b.plot.w}x${b.plot.h}` : ''}|${b.free ? `${b.free.x},${b.free.y},${b.free.a}` : ''}|${(b.modules ?? []).map((m) => m.kind + (m.side ?? '')).join()}`;
       const have = this.models.get(b.id);
       if (have && have.key === key) continue;
       if (have) this.dropModel(b.id);
@@ -309,7 +309,7 @@ export class WorldView {
           : stackedModel(b.kind, b.floors ?? 1, !!b.elevator, b.level ?? 1);
       for (const m of b.modules ?? []) model.add(this.placedModule(b, m));
       const at = w.rectOf(b);
-      const obj = mergeByMaterial(model);
+      const obj = mergeByMaterial(onPlot(model, b));
       obj.position.set(at.x, this.floorOf(b), at.y);
       obj.rotation.y = at.a;
       this.models.set(b.id, { key, obj });
@@ -371,7 +371,7 @@ export class WorldView {
       this.ghostKey = key;
       const model = moving ? stackedModel(kind, moving.floors ?? 1, !!moving.elevator, moving.level ?? 1) : buildingModel(kind);
       for (const m of moving?.modules ?? []) model.add(this.placedModule(moving!, m));
-      const merged = mergeByMaterial(model);
+      const merged = mergeByMaterial(moving ? onPlot(model, moving) : model);
       merged.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.material = this.ghostMats[ok ? 'ok' : 'bad'];
@@ -384,7 +384,8 @@ export class WorldView {
     g.position.set(at.x, y + 0.02, at.y);
     g.rotation.y = at.a;
     clear(this.highlightGroup);
-    this.plate({ x: at.x, y: at.y, w: BUILDINGS[kind].w, h: BUILDINGS[kind].h, a: at.a }, y, ok ? 'ok' : 'bad');
+    const size = moving?.plot ?? BUILDINGS[kind];
+    this.plate({ x: at.x, y: at.y, w: size.w, h: size.h, a: at.a }, y, ok ? 'ok' : 'bad');
     // Decor: show how far its appeal reaches.
     const d = BUILDINGS[kind].decor;
     if (d && ok) this.circle(at.x, at.y, d.radius + 0.5, y);
@@ -641,4 +642,14 @@ function rectTiles(p: { x: number; y: number; w: number; h: number }): Tile[] {
   const out: Tile[] = [];
   for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) out.push({ x, y });
   return out;
+}
+
+/** A building updated to another size stays on its old plot: stretch it to match. */
+function onPlot(model: THREE.Group, b: Building): THREE.Group {
+  if (!b.plot) return model;
+  const g = new THREE.Group();
+  const { w, h } = BUILDINGS[b.kind];
+  model.scale.set(b.plot.w / w, Math.sqrt((b.plot.w * b.plot.h) / (w * h)), b.plot.h / h);
+  g.add(model);
+  return g;
 }

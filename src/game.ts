@@ -35,23 +35,26 @@ import { ActivityView } from './render/activityView';
 import { MAX_ROUTE, SLOTS, SLOT_NAMES, activityOf, activityPrice, canStepOn, landmarksOn, routeQuality, routeScale, routeStarts, type Slot } from './sim/activities';
 import { GREET, ROLE_NAMES, hubTask, type Role } from './sim/staff';
 import { setWindowGlow } from './render/models';
-import { Hud, type PeopleData, type Speed, type Tab, type TrayItem } from './ui/hud';
+import { Hud, designId, type PeopleData, type Speed, type Tab, type TrayItem } from './ui/hud';
 import { Sound } from './ui/sfx';
 import { monthName, monthYear } from './sim/calendar';
 import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
+import { RoomDesigner, type DesignerView } from './ui/designer';
+import { MapFlags, type MapFlag } from './render/mapFlags';
+import { LODGES, designClass, designComfort, designCost, lodgeOf } from './sim/designs';
 import { VERDICTS, fitHtml } from './ui/fitView';
 import { verdictOf, type Match } from './sim/match';
 import { HOTEL_KINDS, MAIN_MIN, SHELL_TILE } from './sim/mainBuilding';
-import { priceOf, type PriceStep } from './sim/needs';
+import { PRICE_STEPS, priceOf, roomRateOf, type PriceStep } from './sim/needs';
 
 type Tool =
   | { type: 'none' }
   | { type: 'path' }
   | { type: 'land' }
   /** `turn`: how far you've turned it from the way it would face by itself. */
-  | { type: 'build'; kind: BuildingKind; turn: number }
+  | { type: 'build'; kind: BuildingKind; turn: number; /** The room design going up (Pass 13). */ design?: number }
   | { type: 'demolish' }
   /** Carrying a building to a new spot (Pass 5). */
   | { type: 'move'; id: number; turn: number }
@@ -106,7 +109,7 @@ const HINTS: Record<Tool['type'], string> = {
   land: 'Tap a plot next to your island',
   none: '',
   path: 'Draw any curve, or tap to extend the nearest path',
-  build: 'Place it by a path · R or ⟳ turns it',
+  build: 'Tap where it should go · R or ⟳ turns it',
   demolish: 'Tap a building (50% back) · drag over paths and jungle',
   move: 'Tap where it should go · R or ⟳ turns it',
   beach: 'Drag over your sand to mark the beach · drag over it again to clear · it needs a path',
@@ -141,6 +144,10 @@ export class Game {
   private certificate: HTMLElement;
   /** Pass 8: the Main Building's floor plan, and the walls being drawn. */
   private interior!: InteriorEditor;
+  /** Pass 13: the room designer, and whether it was opened from the Main Building. */
+  private designer!: RoomDesigner;
+  private backToMain = false;
+  private flags!: MapFlags;
   private mainDraw: { from: Pt; rect: Rect } | null = null;
   /** Medals won at the moment on screen, and the speed to go back to (Pass 5). */
   private milestone: { won: Array<{ tier: MedalTier; xp: number; first: boolean }>; speed: Speed } | null = null;
@@ -182,7 +189,7 @@ export class Game {
   private ghost: Placement | null = null;
   /** Snap to paths and neighbours (Alt turns it off for a moment). */
   private snap = true;
-  private trayDrag: { item: TrayItem; sx: number; sy: number; moved: boolean } | null = null;
+  private trayDrag: { item: TrayItem; sx: number; sy: number; moved: boolean; again: boolean } | null = null;
   private saveTimer = 0;
   private idle = 0;
   private lastInput = 0;
@@ -206,6 +213,8 @@ export class Game {
     }
     // Resorts from before Pass 5 get their Welcome Center too.
     if (this.world.layout.terrain) this.world.placeWelcomeCenter();
+    if (save) this.world.ensureDesigns(this.sim.roomRates);
+    else this.world.ensureDesigns();
     this.history = new History(this.world);
     this.stage = new Stage(canvas);
     this.view = new WorldView(this.stage, this.world);
@@ -216,6 +225,7 @@ export class Game {
     this.weatherView = new WeatherView(this.stage, this.view.lite);
     this.weatherView.onThunder = () => this.sfx.play('thunder');
     this.badges = new RoomBadges(this.stage);
+    this.flags = new MapFlags(this.stage);
     this.hud = new Hud(hudRoot, {
       onMaintenance: (level) => {
         this.sim.maintenance = level;
@@ -224,7 +234,10 @@ export class Game {
       },
       onTrayDown: (item, e) => this.onTrayDown(item, e),
       onTraySelect: (item) => this.selectTrayItem(item),
+      onMenu: () => this.putDown(),
+      onEditDesign: (id) => this.openDesigner(id),
       onGoals: () => {
+        this.putDown();
         const open = !this.goals.isOpen;
         if (open) this.setTab('none');
         this.goals.toggle(open);
@@ -281,7 +294,10 @@ export class Game {
       onPlanOpen: (hubId) => this.focusBuilding(hubId),
       onNewIsland: () => this.newIsland(),
       onSpeed: (sp) => this.setSpeed(sp),
-      onTab: (tab) => this.setTab(tab),
+      onTab: (tab) => {
+        this.putDown();
+        this.setTab(tab);
+      },
       onGuestDown: (id, e) => this.onGuestDown(id, e),
       onSelectStaying: (id) => this.panel.showGuest(id),
       onOfferStep: (dir) => this.stepOffer(dir),
@@ -310,6 +326,18 @@ export class Game {
         this.hud.toast(`Moving costs ${this.world.moveCost(id).toLocaleString('en-US')} coins`, 'info');
       },
       togglePlan: (id, slot) => this.togglePlan(id, slot),
+      designPrice: (design, step) => this.priceDesign(design, step),
+      editDesign: (design) => this.openDesigner(design),
+      updateRooms: (id) => {
+        const r = this.history.run(() => this.world.updateLodge(id));
+        if (r.ok) this.payFor(id, r.cost ?? 0);
+        this.sfx.play(r.ok ? 'place' : 'error');
+        this.hud.toast(r.ok ? 'Updated to your new design' : r.reason, r.ok ? 'good' : 'bad');
+      },
+      updateDesign: (design) => {
+        const r = this.updateDesign(design);
+        this.hud.toast(r.ok ? r.message : r.reason, r.ok ? 'good' : 'bad');
+      },
       upgrade: (id) => {
         const r = this.history.run(() => this.world.upgrade(id));
         if (!r.ok) {
@@ -375,7 +403,50 @@ export class Game {
         this.sim.setPrice(id, step);
         this.save();
       },
+      onRate: (cls, design, step) => {
+        if (design !== undefined) this.priceDesign(design, step);
+        else this.sim.setRoomRate(cls, step);
+        this.save();
+        this.openInterior();
+      },
+      onUpdateRooms: () => {
+        const r = this.sim.updateMainRooms(this.mainBuilding?.id ?? -1);
+        this.afterInterior(r);
+        this.hud.toast(r.ok ? `${r.done} room${r.done === 1 ? '' : 's'} updated${r.stuck ? ` · ${r.stuck} without space for the new size` : ''}` : r.reason, r.ok ? 'good' : 'bad');
+      },
+      onDesigner: () => {
+        this.interior.close();
+        this.backToMain = true;
+        this.openDesigner();
+      },
       onClose: () => undefined,
+    });
+    this.designer = new RoomDesigner(hudRoot, {
+      save: (draft) => {
+        const r = this.history.run(() => this.world.saveDesign(draft));
+        if (!r.ok) return r;
+        this.save();
+        this.designer.refresh(this.designerView());
+        const older = r.changed && draft.id !== undefined ? this.sim.designUpdates(r.design!.id) : null;
+        const n = older ? older.rooms + older.stuck : 0;
+        return { ok: true, id: r.design!.id, message: n ? `Saved. ${n} room${n === 1 ? '' : 's'} can be updated` : 'Saved: find it in Build, Rooms' };
+      },
+      remove: (id) => {
+        const r = this.history.run(() => this.world.deleteDesign(id));
+        if (!r.ok) return r;
+        this.designer.refresh(this.designerView());
+        return { ok: true, message: 'Design deleted' };
+      },
+      update: (id) => {
+        const r = this.updateDesign(id);
+        this.designer.refresh(this.designerView());
+        return r;
+      },
+      onClose: () => {
+        if (this.backToMain) this.openInterior();
+        this.backToMain = false;
+        this.stage.requestRender();
+      },
     });
     this.eventCard = new EventCard(
       hudRoot,
@@ -449,7 +520,7 @@ export class Game {
   /** Per animation frame: advance the fixed-tick sim, then move the views. */
   private frame(dt: number): boolean {
     // The Main Building's editor fills the screen: time waits, and nothing is drawn behind it.
-    if (this.interior.open) return false;
+    if (this.interior.open || this.designer.open) return false;
     if (this.panKeys.size) this.panByKeys(dt);
     if (this.speed > 0) {
       this.tickAcc += dt * this.speed;
@@ -470,6 +541,7 @@ export class Game {
     this.ferryView.update(this.speed > 0 ? dt : 0);
     this.flushRoomPops();
     this.badges.rescale();
+    this.flags.rescale();
     if (performance.now() - this.badgesAt > 300) this.refreshBadges();
     // Both must run every frame (|| would skip the view while coins are popping).
     const coinsMoving = this.coinPops.update(dt * Math.max(this.speed, 1));
@@ -521,7 +593,7 @@ export class Game {
     for (const g of this.sim.guests) {
       if (g.roomId === null || g.leaving || g.state === 'gone') continue;
       const b = this.world.buildings.find((x) => x.id === g.roomId);
-      rows.push({ guest: g, room: b ? BUILDINGS[b.kind].name : '', mood: g.satisfaction });
+      rows.push({ guest: g, room: b ? this.world.nameOf(b) : '', mood: g.satisfaction });
     }
     return rows.sort((a, b) => a.guest.nightsLeft - b.guest.nightsLeft || a.guest.id - b.guest.id);
   }
@@ -547,6 +619,7 @@ export class Game {
   /** Room badges (Pass 6): who's staying in each room building and its condition. */
   private refreshBadges(): void {
     this.badgesAt = performance.now();
+    this.refreshFlags();
     this.badges.update(
       this.world.buildings
         .filter((b) => (this.sim.isRoom(b) && b.parentId === undefined) || (b.kind === 'mainBuilding' && this.asRoom(b)))
@@ -565,6 +638,20 @@ export class Game {
           };
         }),
     );
+  }
+
+  /** Red signs where no path leads, and arrows where a room's design has changed (Pass 13). */
+  private refreshFlags(): void {
+    const flags: MapFlag[] = [];
+    for (const b of this.world.buildings) {
+      if (b.parentId !== undefined) continue;
+      const kind = !this.world.hasPath(b) ? 'path' : this.world.outdated(b) ? 'update' : null;
+      if (!kind) continue;
+      const at = this.world.rectOf(b);
+      const rooms = this.sim.isRoom(b) || (b.kind === 'mainBuilding' && !!this.asRoom(b));
+      flags.push({ id: b.id, kind, x: at.x, z: at.y, raised: rooms, top: this.view.floorOf(b) + (b.kind === 'mainBuilding' ? 1.3 : rooms ? 1.15 : 0.95) + 0.58 * ((b.floors ?? 1) - 1) });
+    }
+    this.flags.update(flags);
   }
 
   /** Day and night: scene lights, glowing windows and the HUD's sky tint. */
@@ -710,6 +797,7 @@ export class Game {
       const g = this.sim.buildGate(k);
       this.hud.setLocked(k, g.ok ? null : g.reason);
     }
+    this.refreshDesigns();
   }
 
   // ---------- weather and island events (Pass 9) ----------
@@ -848,7 +936,7 @@ export class Game {
       .map((room) => ({ room, match: this.sim.match(g, room) }))
       .sort((a, b) => b.match.score - a.match.score)
       .filter((o) => {
-        const key = `${o.room.kind}|${o.match.notes.map((n) => n.text + n.points).join()}`;
+        const key = `${o.room.kind}|${o.room.design?.id ?? ''}|${o.match.notes.map((n) => n.text + n.points).join()}`;
         return !seen.has(key) && !!seen.add(key);
       });
   }
@@ -859,7 +947,7 @@ export class Game {
     const all = this.offers();
     this.offerAt = Math.max(0, Math.min(this.offerAt, all.length - 1));
     const o = all[this.offerAt];
-    this.hud.setOffer(waiting ? g : null, o ? { name: BUILDINGS[o.room.kind].name, tier: this.sim.roomTier(o.room), match: o.match, at: this.offerAt, of: all.length } : null);
+    this.hud.setOffer(waiting ? g : null, o ? { name: this.world.nameOf(o.room), tier: this.sim.roomTier(o.room), match: o.match, at: this.offerAt, of: all.length } : null);
     this.view.focusRoomMark(o ? (o.room.parentId ?? o.room.id) : null);
   }
 
@@ -981,6 +1069,11 @@ export class Game {
 
   // ---------- tools ----------
 
+  /** Another menu was opened: stop whatever was being built. */
+  private putDown(): void {
+    if (this.tool.type !== 'none') this.setTool({ type: 'none' });
+  }
+
   setTool(t: Tool): void {
     if (this.tool.type === 'route' && t.type !== 'route') this.activityView.setDraft([], [], true, null);
     if (t.type === 'route') {
@@ -1000,7 +1093,9 @@ export class Game {
     this.view.setBeachMode(t.type === 'beach' || (t.type === 'build' && zoneOf(t.kind) === 'beach'));
     const active: TrayItem | 'demolish' | null =
       t.type === 'build'
-        ? t.kind
+        ? t.design !== undefined
+          ? `design:${t.design}`
+          : t.kind
         : t.type === 'path'
           ? 'path'
           : t.type === 'land'
@@ -1335,6 +1430,7 @@ export class Game {
     this.weatherView.setSky(this.sim.sky, true);
     this.sim.progression = !!scenario;
     this.sim.startScenario(scenario ? scenario.id : null);
+    this.world.ensureDesigns();
     this.attachCampaign();
     this.refreshResearch(true);
     this.refreshRatings();
@@ -1427,6 +1523,7 @@ export class Game {
     this.hud.setLandPrice(land);
     this.hud.setAffordable('land', this.world.money >= land);
     for (const k of BUILDING_KINDS) this.hud.setAffordable(k, this.world.money >= BUILDINGS[k].cost);
+    this.refreshDesigns();
     // One Main Building per resort.
     this.hud.setCardHidden('mainBuilding', !!this.mainBuilding);
     this.hud.setAffordable('mainBuilding', this.world.money >= MAIN_MIN * MAIN_MIN * SHELL_TILE);
@@ -1494,18 +1591,22 @@ export class Game {
     const moving = this.movingBuilding();
     const kind = tool.type === 'build' ? tool.kind : moving?.kind;
     if (!kind || kind === 'mainBuilding') return;
+    const design = tool.type === 'build' ? tool.design : undefined;
+    // Undone while it was picked.
+    if (design !== undefined && !this.world.design(design)) return this.setTool({ type: 'none' });
     this.ghostAt = p;
-    this.ghost = suggest(this.world, kind, p.x, p.y, { turn: tool.turn, snap: this.snap, moving });
+    this.ghost = suggest(this.world, kind, p.x, p.y, { turn: tool.turn, snap: this.snap, moving, design });
     this.view.showGhost(kind, this.ghost, this.ghost.check.ok, moving);
-    this.explainGhost(kind, moving);
+    this.explainGhost(kind, moving, design);
   }
 
   /** One short line under the ghost: the price and how good the spot is, or why it can't go there. */
-  private explainGhost(kind: BuildingKind, moving?: Building): void {
+  private explainGhost(kind: BuildingKind, moving?: Building, design?: number): void {
     const g = this.ghost!;
     if (!g.check.ok) return this.hud.setHint(g.check.reason);
-    const cost = this.world.freeCost(kind, g.x, g.y, g.a, moving);
-    const price = `${cost.toLocaleString('en-US')} coins`;
+    const cost = this.world.freeCost(kind, g.x, g.y, g.a, moving, design);
+    const reached = moving || this.world.hasPath({ id: -1, kind, x: Math.floor(g.x), y: Math.floor(g.y), rot: 0, builtDay: 0, free: { x: g.x, y: g.y, a: g.a } });
+    const price = `${cost.toLocaleString('en-US')} coins${reached ? '' : ' · ⚠ no path yet'}`;
     const def = BUILDINGS[kind];
     if (def.decor || kind === 'mainBuilding') return this.hud.setHint(`${price} · R turns it`);
     // What this spot is worth, so moving the ghost around is a small game of its own.
@@ -1568,18 +1669,19 @@ export class Game {
 
   private tryBuild(p: Pt): void {
     if (this.tool.type !== 'build') return;
-    const { kind } = this.tool;
+    const { kind, design } = this.tool;
     this.previewBuild(p);
     const g = this.ghost;
     if (!g) return;
-    const cost = this.world.freeCost(kind, g.x, g.y, g.a);
-    const r = this.history.run(() => this.world.placeFree(kind, g.x, g.y, g.a));
+    const cost = this.world.freeCost(kind, g.x, g.y, g.a, undefined, design);
+    const r = this.history.run(() => this.world.placeFree(kind, g.x, g.y, g.a, design));
     if (!r.ok) {
       this.sfx.play('error');
       this.hud.toast(r.reason);
     } else {
       this.sfx.play('place');
       if (r.building) this.popCoins(r.building, -cost);
+      if (r.building && !this.world.hasPath(r.building)) this.hud.toast(BUILDINGS[kind].passive ? 'Built. Guests need a path to the beach to use it' : 'Built. Guests can use it once a path reaches it', 'info');
     }
     this.previewBuild(p);
   }
@@ -1635,7 +1737,8 @@ export class Game {
       this.setTab('guests');
       return this.selectGuest(g.id);
     }
-    const b = this.buildingUnder(clientX, clientY);
+    const flag = this.flags.at(clientX, clientY);
+    const b = this.buildingUnder(clientX, clientY) ?? (flag !== null ? this.world.building(flag) : undefined);
     if (this.selectedGuest !== null) {
       const room = this.asRoom(b);
       if (room) return this.tryCheckIn(this.selectedGuest, room.id);
@@ -1650,7 +1753,9 @@ export class Game {
   // ---------- input ----------
 
   private onTrayDown(item: TrayItem, e: PointerEvent): void {
-    if (this.selectTrayItem(item)) this.trayDrag = { item, sx: e.clientX, sy: e.clientY, moved: false };
+    // Tapping the card you already have picked puts it down; dragging it still builds.
+    const again = this.tool.type === 'build' && (this.tool.design !== undefined ? `design:${this.tool.design}` : this.tool.kind) === item;
+    if (this.selectTrayItem(item)) this.trayDrag = { item, sx: e.clientX, sy: e.clientY, moved: false, again };
   }
 
   /** Pick a build card's tool (tap, keyboard, or the start of a drag). */
@@ -1658,17 +1763,22 @@ export class Game {
     const locked = this.hud.lockReason(item);
     if (locked) {
       this.sfx.play('error');
-      this.hud.toast(`${locked}: open Business, then Research`);
+      this.hud.toast(/^Research/.test(locked) ? `${locked}: open Business, then Research` : locked);
       return false;
     }
     this.sfx.play('tap');
-    if (item === 'path') this.setTool({ type: 'path' });
+    if (item === 'designer') this.openDesigner();
+    else if (item === 'path') this.setTool(this.tool.type === 'path' ? { type: 'none' } : { type: 'path' });
     else if (item === 'land') this.setTool(this.tool.type === 'land' ? { type: 'none' } : { type: 'land' });
     else if (item === 'bulldoze') this.setTool(this.tool.type === 'demolish' ? { type: 'none' } : { type: 'demolish' });
     else if (item === 'beach') this.setTool(this.tool.type === 'beach' ? { type: 'none' } : { type: 'beach', on: null });
     else {
-      const turn = this.tool.type === 'build' && this.tool.kind === item ? this.tool.turn : 0;
-      this.setTool({ type: 'build', kind: item, turn });
+      const id = designId(item);
+      const d = this.world.design(id ?? undefined);
+      if (id !== null && !d) return false;
+      const kind = d ? lodgeOf(d) : (item as BuildingKind);
+      const same = this.tool.type === 'build' && this.tool.kind === kind && this.tool.design === d?.id;
+      this.setTool({ type: 'build', kind, turn: same && this.tool.type === 'build' ? this.tool.turn : 0, ...(d ? { design: d.id } : {}) });
     }
     return true;
   }
@@ -1694,6 +1804,7 @@ export class Game {
     window.addEventListener('pointerup', (e) => {
       const d = this.trayDrag;
       this.trayDrag = null;
+      if (d && !d.moved && d.again) return this.setTool({ type: 'none' });
       if (!d || !d.moved || this.tool.type !== 'build') return;
       if (document.elementFromPoint(e.clientX, e.clientY) !== canvas) return this.view.hideGhost();
       const p = this.pointAt(e.clientX, e.clientY);
@@ -1781,7 +1892,11 @@ export class Game {
         case '8':
         case '9': {
           const kind = BUILDING_KINDS[Number(e.key) - 2];
-          return kind ? this.setTool({ type: 'build', kind, turn: 0 }) : undefined;
+          // Room keys pick your designs, in the order of their cards.
+          const lodge = LODGES.indexOf(kind);
+          const design = lodge >= 0 ? this.world.designs[lodge] : undefined;
+          if (lodge >= 0 && !design) return;
+          return void this.selectTrayItem(design ? `design:${design.id}` : kind);
         }
       }
     });
@@ -1820,9 +1935,15 @@ export class Game {
       interior: m.interior,
       roomsInUse: wings.filter((x) => HOTEL_KINDS.includes(x.kind)).reduce((n, x) => n + this.sim.occupancy(x.id), 0),
       has: (topic: string) => this.sim.hasTopic(topic),
+      designs: this.world.designs,
+      updates: this.sim.roomUpdates(m.id),
+      rate: (cls: number, design?: number) => ({
+        step: this.world.design(design)?.price ?? this.sim.roomRates[cls] ?? (2 as PriceStep),
+        prices: PRICE_STEPS.map((_, i) => roomRateOf(cls, i as PriceStep)),
+      }),
       // Bedrooms of one class are run together, so they share one answer.
-      fit: (cls: number) => {
-        const x = this.world.wingsOf(m.id).find((k) => k.kind === HOTEL_KINDS[cls - 1]);
+      fit: (cls: number, design?: number) => {
+        const x = this.world.wingsOf(m.id).find((k) => k.kind === HOTEL_KINDS[cls - 1] && k.design?.id === design);
         return x ? fitHtml(this.sim, x) : '';
       },
       wings: wings.flatMap((x) => {
@@ -1846,6 +1967,78 @@ export class Game {
     this.save();
     queueMicrotask(() => this.interior.open && this.openInterior());
     return r;
+  }
+
+  // ---------- room designs (Pass 13) ----------
+
+  private designerView(): DesignerView {
+    return {
+      designs: this.world.designs,
+      money: this.world.money,
+      can: (kind) => this.sim.canFurnish(kind),
+      uses: (id) => {
+        const u = this.sim.designUpdates(id);
+        return { rooms: this.world.designUses(id), older: u.rooms, cost: u.cost, stuck: u.stuck };
+      },
+      lock: (cls) => {
+        const g = this.sim.buildGate(LODGES[cls - 1]);
+        return g.ok ? null : g.reason;
+      },
+    };
+  }
+
+  private openDesigner(id?: number): void {
+    this.putDown();
+    this.panel.close();
+    if (this.tab !== 'none') this.setTab('none');
+    this.designer.show(this.designerView(), id);
+  }
+
+  /** The design cards in the build tray. */
+  private refreshDesigns(): void {
+    const w = this.world;
+    this.hud.setDesigns(
+      w.designs.map((d) => {
+        const kind = lodgeOf(d);
+        const gate = this.sim.buildGate(kind);
+        const cost = designCost(d);
+        return {
+          id: d.id,
+          name: d.name,
+          kind,
+          cls: designClass(d),
+          size: `${d.w} × ${d.h} tiles · comfort ${designComfort(d)}`,
+          cost,
+          rate: roomRateOf(designClass(d), d.price),
+          affordable: w.money >= cost,
+          lock: gate.ok ? null : gate.reason,
+          outdated: w.buildings.reduce((n, b) => n + (b.design?.id === d.id && b.parentId === undefined ? w.outdated(b) : 0), 0),
+        };
+      }),
+    );
+  }
+
+  private priceDesign(design: number, step: PriceStep): void {
+    this.history.run(() => {
+      this.world.setDesignPrice(design, step);
+      return { ok: true };
+    });
+    this.refreshDesigns();
+    this.save();
+  }
+
+  private payFor(id: number, cost: number): void {
+    const b = this.world.building(id);
+    if (b && cost) this.popCoins(b, -cost);
+  }
+
+  private updateDesign(design: number): { ok: true; message: string } | { ok: false; reason: string } {
+    const r = this.history.run(() => this.sim.updateDesign(design));
+    this.sfx.play(r.ok ? 'place' : 'error');
+    if (!r.ok) return r;
+    this.save();
+    const paid = r.cost ? ` · ${Math.abs(r.cost).toLocaleString('en-US')} coins${r.cost < 0 ? ' back' : ''}` : '';
+    return { ok: true, message: `${r.rooms} room${r.rooms === 1 ? '' : 's'} updated${paid}${r.stuck ? ` · ${r.stuck} without space for the new size` : ''}` };
   }
 
   /** Drawing the walls: whole tiles in size, from the corner you started at. */

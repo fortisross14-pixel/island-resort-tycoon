@@ -18,12 +18,31 @@ import {
   type Side as WallSide,
 } from './mainBuilding';
 import { toMap, inRect, nearestOnRect, nearestOnSegment, overlaps, rasterRect, rectDistance, segmentDistance, touchedTiles, type Pt, type Rect } from './geometry';
+import {
+  DESIGN_IDS,
+  LODGES,
+  MAX_DESIGNS,
+  NAME_MAX,
+  builtFrom,
+  designCost,
+  designProblem,
+  lodgeOf,
+  outdatedRooms,
+  sameLayout,
+  startingDesigns,
+  type Built,
+  type DesignDraft,
+  type RoomDesign,
+} from './designs';
+import type { PriceStep } from './needs';
 import { MAX_MODULES, MODULES, SIDES, moduleRect, type Module, type ModuleKind, type Side } from './modules';
 import {
   zoneOf,
   BUILDINGS,
   DEMOLISH_REFUND,
   ELEVATOR_COST,
+  FLOOR_COST_SHARE,
+  ROOMS_PER_FLOOR,
   floorCost,
   PATH_COST,
   START_MONEY,
@@ -39,7 +58,8 @@ import {
  *
  * Invariants kept by every mutating call:
  *  - every path tile is connected to the dock through other path tiles;
- *  - every building touches at least one path tile (and so reaches the dock);
+ *  - removing a path never takes the last one from a building (but one can be built without:
+ *    guests use it once a path reaches it, see hasPath);
  *  - paths and buildings sit only on land you own.
  *
  * Gridless building (Pass 9): the tiles are now only an index (terrain, ownership, "what's
@@ -163,6 +183,10 @@ export interface Building {
   /** Pass 10, a room in a Main Building: how good it is (1–5), and its floor and first cell. */
   quality?: number;
   room?: { f: number; c: number };
+  /** Pass 13: the room design it was built from (bedroom wings too). */
+  design?: Built;
+  /** The ground it stands on, when a design update turned it into a building of another size. */
+  plot?: { w: number; h: number };
 }
 
 /**
@@ -189,12 +213,17 @@ export function floorsOf(b: Building): number {
   return b.floors ?? 1;
 }
 
+/** One more floor on a room building. */
+export function floorCostOf(b: Building): number {
+  return b.design ? Math.round(b.design.cost * FLOOR_COST_SHARE) : floorCost(b.kind);
+}
+
 /** Everything spent on a building: its price, extra floors and an elevator. */
 export function investedIn(b: Building): number {
   if (b.kind === 'mainBuilding' && b.size && b.interior) return mainValue(b.size.w, b.size.h, b.interior) + (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
   if (b.parentId !== undefined) return 0;
   const extras = (b.modules ?? []).reduce((sum, m) => sum + MODULES[m.kind].cost, 0);
-  return BUILDINGS[b.kind].cost + (floorsOf(b) - 1) * floorCost(b.kind) + (b.elevator ? ELEVATOR_COST : 0) + extras;
+  return (b.design?.cost ?? BUILDINGS[b.kind].cost) + (floorsOf(b) - 1) * floorCostOf(b) + (b.elevator ? ELEVATOR_COST : 0) + extras;
 }
 
 export interface Tile {
@@ -220,6 +249,8 @@ export interface WorldSnapshot {
   beach?: number[];
   /** Pass 9: per path tile, its node's offset from the tile's middle (hundredths) and its links. */
   nodes?: { dx: number[]; dy: number[]; links: number[] };
+  /** Pass 13: the room designs. */
+  designs?: RoomDesign[];
 }
 
 /** Pass 9: a stroke of the path tool, worked out but not yet built. */
@@ -284,6 +315,8 @@ export class World {
   private routesByHub = new Map<number, Route>();
   /** Beach-area flag per tile (Pass 5). */
   private beach = new Uint8Array(0);
+  /** Room designs (Pass 13); empty until ensureDesigns, as in older saves and tests. */
+  designs: RoomDesign[] = [];
   /** Extra rule from outside the map, e.g. research unlocks (set by the Sim). */
   gate: ((kind: BuildingKind) => Result) | null = null;
   private listeners = new Set<() => void>();
@@ -608,6 +641,7 @@ export class World {
       const p = this.buildingsById.get(b.parentId);
       if (p) return this.sizeOf(p);
     }
+    if (b.plot) return b.rot % 2 ? { w: b.plot.h, h: b.plot.w } : { ...b.plot };
     return b.size ? { ...b.size } : footprint(b.kind, b.rot);
   }
 
@@ -626,11 +660,11 @@ export class World {
   rectOf(b: Building): Rect {
     const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
     const at = p ?? b;
-    if (at.free) return { ...at.free, ...(at.size ?? { w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h }) };
+    if (at.free) return { ...at.free, ...(at.size ?? at.plot ?? { w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h }) };
     const s = this.sizeOf(at);
     const centre = { x: at.x + s.w / 2, y: at.y + s.h / 2 };
     if (at.size) return { ...centre, ...at.size, a: 0 };
-    return { ...centre, w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h, a: -at.rot * (Math.PI / 2) };
+    return { ...centre, ...(at.plot ?? { w: BUILDINGS[at.kind].w, h: BUILDINGS[at.kind].h }), a: -at.rot * (Math.PI / 2) };
   }
 
   /** The building and the modules that stand beside it. */
@@ -660,6 +694,17 @@ export class World {
     const p = b.parentId !== undefined ? this.buildingsById.get(b.parentId) : undefined;
     const at = p ?? b;
     return at.free ? this.nodesNear(this.rectOf(at), this.heightAt(Math.floor(at.free.x), Math.floor(at.free.y))) : this.accessTiles(this.tilesOf(at));
+  }
+
+  /**
+   * Can guests walk to it? Decoration needs no path, and beach services only need the beach to
+   * have one. A wing goes by its Main Building.
+   */
+  hasPath(b: Building): boolean {
+    const def = BUILDINGS[b.kind];
+    if (def.family === 'decor') return true;
+    if (def.passive) return this.beachReached();
+    return this.accessOf(b).length > 0;
   }
 
   /** Path nodes within walkway reach of a rectangle, and at most one level from it. */
@@ -712,7 +757,6 @@ export class World {
       if (this.terrainAt(t.x, t.y) === 'k') return fail('Clear the rocks first');
       if (this.heightAt(t.x, t.y) !== level) return fail('Needs flat ground');
     }
-    if (this.accessTiles(tiles).length === 0) return fail('Must touch a path');
     const cost = w * h * SHELL_TILE;
     if (this.money < cost) return fail('Not enough coins');
     return { ok: true, cost };
@@ -734,10 +778,19 @@ export class World {
   }
 
   /** The wings a floor plan asks for: bedrooms by class, and one for every other working room. */
-  private wantedWings(b: Building): Array<{ kind: BuildingKind; units: number; quality?: number; room?: { f: number; c: number }; cells?: number[] }> {
+  private wantedWings(b: Building): Array<{ kind: BuildingKind; units: number; design?: Built; quality?: number; room?: { f: number; c: number }; cells?: number[] }> {
     const rooms = roomsOf(b.interior!, b.size!.w, b.size!.h).filter((r) => r.works && r.kind);
+    // Rooms of one class run together, but each design apart: it has its own price.
+    const beds = HOTEL_KINDS.flatMap((kind) => {
+      const all = rooms.filter((r) => r.kind === kind);
+      return [undefined, ...this.designs.map((d) => d.id)].map((id) => {
+        const of = all.filter((r) => (this.design(r.design?.d) ? r.design!.d : undefined) === id);
+        const comfort = Math.floor(of.reduce((n, r) => n + r.comfort, 0) / Math.max(1, of.length));
+        return { kind, units: of.length, ...(id !== undefined ? { design: { id, v: 0, cost: 0, comfort } } : {}) };
+      });
+    });
     return [
-      ...HOTEL_KINDS.map((kind) => ({ kind, units: rooms.filter((r) => r.kind === kind).length })).filter((x) => x.units > 0),
+      ...beds.filter((x) => x.units > 0),
       ...rooms.filter((r) => r.use !== 'bedroom').map((r) => ({ kind: r.kind!, units: r.units, quality: r.quality, room: { f: r.floor, c: r.cells[0] }, cells: r.cells })),
     ];
   }
@@ -748,21 +801,22 @@ export class World {
     const make: Array<ReturnType<World['wantedWings']>[number]> = [];
     for (const want of this.wantedWings(b)) {
       // The same room as before: same kind, and its name-tag cell is still inside.
-      const k = left.findIndex((x) => x.kind === want.kind && (!want.cells || !x.room || (x.room.f === want.room!.f && want.cells.includes(x.room.c))));
+      const k = left.findIndex((x) => x.kind === want.kind && x.design?.id === want.design?.id && (!want.cells || !x.room || (x.room.f === want.room!.f && want.cells.includes(x.room.c))));
       if (k < 0) {
         make.push(want);
         continue;
       }
       const [wing] = left.splice(k, 1);
       wing.units = want.units;
+      if (want.design) wing.design = want.design;
       if (want.room) {
         wing.quality = want.quality;
         wing.room = want.room;
       }
     }
     for (const x of left) this.dropBuilding(x.id);
-    for (const { kind, units, quality, room } of make)
-      this.putBuilding({ id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: b.id, units, condition: b.condition, ...(room ? { quality, room } : {}) });
+    for (const { kind, units, quality, room, design } of make)
+      this.putBuilding({ id: this.nextId++, kind, x: b.x, y: b.y, rot: 0, builtDay: this.day, parentId: b.id, units, condition: b.condition, ...(room ? { quality, room } : {}), ...(design ? { design } : {}) });
   }
 
   /**
@@ -800,7 +854,7 @@ export class World {
       const ground = this.groundFor(rect, level, b);
       if (!ground.ok) return ground;
       if (rasterRect(rect).some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
-    } else if (!this.nodesNear(rect, level).length) return fail('Must be near a path');
+    } else if (this.hasPath(b) && !this.nodesNear(rect, level).length) return fail('Must be near a path');
     const d = mainValue(r.w, r.h, r.int) - mainValue(b.size.w, b.size.h, b.interior);
     const cost = d > 0 ? d : Math.round(d * REFUND);
     if (cost > 0 && this.money < cost) return fail('Not enough coins');
@@ -851,7 +905,7 @@ export class World {
   canPlaceBuilding(kind: BuildingKind, x: number, y: number, rot: Rotation, moving?: Building): Result {
     const gate = moving ? null : this.gate?.(kind);
     if (gate && !gate.ok) return gate;
-    const tiles = this.footprintTiles(kind, x, y, rot);
+    const tiles = moving?.plot ? this.tilesOf({ ...moving, x, y, rot, free: undefined }) : this.footprintTiles(kind, x, y, rot);
     const level = this.heightAt(x, y);
     for (const t of tiles) {
       if (!this.inBounds(t.x, t.y)) return fail('Outside the island');
@@ -868,15 +922,19 @@ export class World {
     const zone = zoneOf(kind);
     if (zone === 'beach' && !tiles.every((t) => this.isBeach(t.x, t.y))) return fail('Goes on the beach area');
     if (zone === 'inland' && tiles.some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
-    // Decor and beach services don't need a path of their own; beach ones need the beach to have one.
-    if (def.family !== 'decor' && !def.passive && this.accessTiles(tiles).length === 0) return fail('Must touch a path');
-    if (zone === 'beach' && def.passive && !this.beachReached()) return fail('Lay a path to the beach first');
+    // It may stand without a path for now, but guests may be using one that's moved.
+    if (moving && this.losesPath(moving, this.accessTiles(tiles))) return fail('Must touch a path');
     if (def.decor?.sand && !tiles.every((t) => this.terrainAt(t.x, t.y) === 's' || !this.layout.terrain)) return fail('Goes on the sand');
     if (BUILDINGS[kind].coast && !tiles.some((t) => NEIGHBOURS.some(([dx, dy]) => this.isShore(t.x + dx, t.y + dy))))
       return fail('Must be on the shore');
     const cost = moving ? this.moveCost(moving.id) + this.buildCost(kind, x, y, rot) - BUILDINGS[kind].cost : this.buildCost(kind, x, y, rot);
     if (this.money < cost) return fail('Not enough coins');
     return OK;
+  }
+
+  private losesPath(b: Building, now: Tile[]): boolean {
+    const def = BUILDINGS[b.kind];
+    return def.family !== 'decor' && !def.passive && !now.length && this.hasPath(b);
   }
 
   // ---------- gridless building (Pass 9) ----------
@@ -932,17 +990,20 @@ export class World {
   }
 
   /** What putting a building here costs (moving it, if it's one you already have). */
-  freeCost(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building): number {
-    const work = this.groundworkCost(this.freeRect(kind, cx, cy, a));
-    return work + (moving ? this.moveCost(moving.id) : BUILDINGS[kind].cost);
+  freeCost(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building, design?: number): number {
+    const work = this.groundworkCost(this.freeRect(kind, cx, cy, a, moving?.plot));
+    const d = this.design(design);
+    return work + (moving ? this.moveCost(moving.id) : d ? designCost(d) : BUILDINGS[kind].cost);
   }
 
   /** Can a building stand with its centre at any point and at any angle? */
-  canPlaceFree(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building): Result {
+  canPlaceFree(kind: BuildingKind, cx: number, cy: number, a: number, moving?: Building, design?: number): Result {
+    const drawn = this.design(design);
+    if (drawn) kind = lodgeOf(drawn);
     const gate = moving ? null : this.gate?.(kind);
     if (gate && !gate.ok) return gate;
     const def = BUILDINGS[kind];
-    const r = this.freeRect(kind, cx, cy, a);
+    const r = this.freeRect(kind, cx, cy, a, moving?.plot);
     const level = this.heightAt(Math.floor(cx), Math.floor(cy));
     const ground = this.groundFor(r, level, moving);
     if (!ground.ok) return ground;
@@ -955,11 +1016,10 @@ export class World {
     const zone = zoneOf(kind);
     if (zone === 'beach' && !tiles.every((t) => this.isBeach(t.x, t.y))) return fail('Goes on the beach area');
     if (zone === 'inland' && tiles.some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
-    if (def.family !== 'decor' && !def.passive && !this.nodesNear(r, level).length) return fail('Must be near a path');
-    if (zone === 'beach' && def.passive && !this.beachReached()) return fail('Lay a path to the beach first');
+    if (moving && this.losesPath(moving, this.nodesNear(r, level))) return fail('Must be near a path');
     if (def.decor?.sand && !tiles.every((t) => this.terrainAt(t.x, t.y) === 's' || !this.layout.terrain)) return fail('Goes on the sand');
     if (def.coast && !tiles.some((t) => NEIGHBOURS.some(([dx, dy]) => this.isShore(t.x + dx, t.y + dy)))) return fail('Must be on the shore');
-    if (this.money < this.freeCost(kind, cx, cy, a, moving)) return fail('Not enough coins');
+    if (this.money < this.freeCost(kind, cx, cy, a, moving, design)) return fail('Not enough coins');
     return OK;
   }
 
@@ -967,12 +1027,14 @@ export class World {
     return { x: Math.max(0, Math.round(r.x - r.w / 2)), y: Math.max(0, Math.round(r.y - r.h / 2)) };
   }
 
-  placeFree(kind: BuildingKind, cx: number, cy: number, a: number): Result & { building?: Building } {
-    const check = this.canPlaceFree(kind, cx, cy, a);
+  placeFree(kind: BuildingKind, cx: number, cy: number, a: number, design?: number): Result & { building?: Building } {
+    const check = this.canPlaceFree(kind, cx, cy, a, undefined, design);
     if (!check.ok) return check;
-    this.money -= this.freeCost(kind, cx, cy, a);
+    this.money -= this.freeCost(kind, cx, cy, a, undefined, design);
+    const d = this.design(design);
+    if (d) kind = lodgeOf(d);
     const at = this.anchor(this.freeRect(kind, cx, cy, a));
-    const b: Building = { id: this.nextId++, kind, ...at, rot: 0, builtDay: this.day, free: { x: cx, y: cy, a } };
+    const b: Building = { id: this.nextId++, kind, ...at, rot: 0, builtDay: this.day, free: { x: cx, y: cy, a }, ...(d ? { design: builtFrom(d) } : {}) };
     this.putBuilding(b);
     this.settle(b);
     this.emit();
@@ -992,7 +1054,7 @@ export class World {
     if (!check.ok) return check;
     const b = this.buildingsById.get(id)!;
     this.money -= this.freeCost(b.kind, cx, cy, a, b);
-    Object.assign(b, this.anchor(this.freeRect(b.kind, cx, cy, a)), { rot: 0, free: { x: cx, y: cy, a } });
+    Object.assign(b, this.anchor(this.freeRect(b.kind, cx, cy, a, b.plot)), { rot: 0, free: { x: cx, y: cy, a } });
     this.settle(b);
     this.routesByHub.delete(id);
     this.emit();
@@ -1008,7 +1070,6 @@ export class World {
     const ground = this.groundFor(r, level);
     if (!ground.ok) return ground;
     if (rasterRect(r).some((t) => this.isBeach(t.x, t.y))) return fail('Not on the beach area');
-    if (!this.nodesNear(r, level).length) return fail('Must be near a path');
     const cost = r.w * r.h * SHELL_TILE + this.groundworkCost(r);
     if (this.money < cost) return fail('Not enough coins');
     return { ok: true, cost };
@@ -1350,6 +1411,7 @@ export class World {
           // Beside the pier, never on the way inland from it.
           if (
             this.footprintTiles('welcomeCenter', x, y, rot).every((t) => t.x !== d.x) &&
+            this.accessTiles(this.footprintTiles('welcomeCenter', x, y, rot)).length &&
             this.canPlaceBuilding('welcomeCenter', x, y, rot).ok
           ) {
             const dist = Math.abs(x - d.x) + Math.abs(y - d.y);
@@ -1586,6 +1648,110 @@ export class World {
     return OK;
   }
 
+  // ---------- room designs (Pass 13) ----------
+
+  design(id: number | undefined): RoomDesign | undefined {
+    return id === undefined ? undefined : this.designs.find((d) => d.id === id);
+  }
+
+  /** What to call a building: rooms go by their design. */
+  nameOf(b: Building): string {
+    const d = this.design(b.design?.id);
+    return d ? `${d.name} ${/rooms?$|suites?$/i.test(d.name) ? '' : 'rooms'}`.trim() : BUILDINGS[b.kind].name;
+  }
+
+  /**
+   * Give a resort its starting designs, and tie room buildings from before there were any to the
+   * one for their class. `prices` are the old prices per class.
+   */
+  ensureDesigns(prices: Record<number, PriceStep> = {}): void {
+    if (!this.designs.length) this.designs = startingDesigns(prices);
+    for (const b of this.buildings) {
+      const cls = LODGES.indexOf(b.kind) + 1;
+      if (!cls || b.design) continue;
+      const d = startingDesigns()[cls - 1];
+      b.design = { ...builtFrom(d), cost: BUILDINGS[b.kind].cost, v: this.design(d.id) ? 1 : 0 };
+    }
+    this.emit();
+  }
+
+  /** Save a design: a new one, or a change that rooms already built don't get by themselves. */
+  saveDesign(draft: DesignDraft): Result & { design?: RoomDesign; changed?: boolean } {
+    // Names are shown inside the menus' own markup.
+    const name = draft.name.replace(/[<>&"]/g, '').trim().slice(0, NAME_MAX);
+    const why = designProblem({ ...draft, name });
+    if (why) return fail(why);
+    if (this.designs.some((d) => d.id !== draft.id && d.name.toLowerCase() === name.toLowerCase())) return fail('Another design has that name');
+    const old = this.design(draft.id);
+    if (!old && this.designs.length >= MAX_DESIGNS) return fail(`${MAX_DESIGNS} designs is the limit: delete one first`);
+    const { w, h, price } = draft;
+    const items = structuredClone(draft.items);
+    const changed = !old || !sameLayout(old, draft);
+    // Ids are never reused: rooms of a deleted design must not become another's.
+    const id = old?.id ?? this.nextId++ + DESIGN_IDS;
+    const next: RoomDesign = { id, name, w, h, items, price, v: old ? old.v + (changed ? 1 : 0) : 1 };
+    if (old) this.designs[this.designs.indexOf(old)] = next;
+    else this.designs.push(next);
+    this.emit();
+    return { ok: true, design: next, changed };
+  }
+
+  /** How many rooms stand that were built from a design. */
+  designUses(id: number): number {
+    return this.buildings.filter((b) => b.design?.id === id).reduce((n, b) => n + (b.units ?? ROOMS_PER_FLOOR * floorsOf(b)), 0);
+  }
+
+  deleteDesign(id: number): Result {
+    if (!this.design(id)) return fail('No such design');
+    if (this.designs.length === 1) return fail('Keep at least one design');
+    if (this.designUses(id)) return fail('Rooms of this design are still standing');
+    this.designs = this.designs.filter((d) => d.id !== id);
+    this.emit();
+    return OK;
+  }
+
+  setDesignPrice(id: number, price: PriceStep): void {
+    const d = this.design(id);
+    if (d) d.price = price;
+  }
+
+  /** Rooms here that are a version behind their design. */
+  outdated(b: Building): number {
+    if (b.kind === 'mainBuilding') return b.size && b.interior ? outdatedRooms(b.interior, b.size.w, b.size.h, this.designs).length : 0;
+    const d = b.parentId === undefined ? this.design(b.design?.id) : undefined;
+    return d && b.design!.v < d.v ? ROOMS_PER_FLOOR * floorsOf(b) : 0;
+  }
+
+  /** Bringing a room building up to date: the difference in price, half of it back if it's cheaper now. */
+  updateCost(b: Building): number {
+    const d = this.design(b.design?.id);
+    if (!d || !b.design) return 0;
+    const diff = (designCost(d) - b.design.cost) * (1 + (floorsOf(b) - 1) * FLOOR_COST_SHARE);
+    return Math.round(diff > 0 ? diff : diff * REFUND);
+  }
+
+  /** Refit a room building to its design as it is now. It keeps its floors, its plot and its guests. */
+  updateLodge(id: number): Result & { cost?: number } {
+    const b = this.buildingsById.get(id);
+    const d = this.design(b?.design?.id);
+    if (!b || !d || !this.outdated(b)) return fail('Already up to date');
+    const kind = lodgeOf(d);
+    const gate = kind === b.kind ? null : this.gate?.(kind);
+    if (gate && !gate.ok) return gate;
+    const cost = this.updateCost(b);
+    if (cost > 0 && this.money < cost) return fail('Not enough coins');
+    this.money -= cost;
+    if (kind !== b.kind) {
+      const { w, h } = b.plot ?? BUILDINGS[b.kind];
+      b.kind = kind;
+      if (w === BUILDINGS[kind].w && h === BUILDINGS[kind].h) delete b.plot;
+      else b.plot = { w, h };
+    }
+    b.design = builtFrom(d);
+    this.emit();
+    return { ok: true, cost };
+  }
+
   // ---------- floors (Pass 1) ----------
 
   /** Add a floor to a room building, up to `maxFloors` (set by research). */
@@ -1595,7 +1761,7 @@ export class World {
     if (BUILDINGS[b.kind].family !== 'rooms') return fail('Only rooms can be stacked');
     if (BUILDINGS[b.kind].component) return fail('Add rooms upstairs in the floor plan');
     if (floorsOf(b) >= maxFloors) return fail(`${maxFloors} floors is the limit for now`);
-    if (this.money < floorCost(b.kind)) return fail('Not enough coins');
+    if (this.money < floorCostOf(b)) return fail('Not enough coins');
     return OK;
   }
 
@@ -1603,7 +1769,7 @@ export class World {
     const check = this.canAddFloor(id, maxFloors);
     if (!check.ok) return check;
     const b = this.buildingsById.get(id)!;
-    this.money -= floorCost(b.kind);
+    this.money -= floorCostOf(b);
     b.floors = floorsOf(b) + 1;
     this.emit();
     return OK;
@@ -1653,14 +1819,15 @@ export class World {
     const dock = this.dock;
     if (x === dock.x && y === dock.y) return fail('The dock path stays');
     const i = this.idx(x, y);
+    const had = this.buildings.filter((b) => BUILDINGS[b.kind].family !== 'decor' && this.accessOf(b).length > 0);
     this.paths[i] = 0;
     try {
       const reach = this.reachableFromDock();
       for (const t of this.pathTiles())
         if (!reach.has(this.idx(t.x, t.y))) return fail('That would cut paths off from the dock');
-      for (const b of this.buildings)
-        if (BUILDINGS[b.kind].family !== 'decor' && this.accessOf(b).length === 0)
-          return fail(`${BUILDINGS[b.kind].name} would lose its path`);
+      for (const b of had)
+        if (this.accessOf(b).length === 0)
+          return fail(`${this.nameOf(b)} would lose its path`);
       return OK;
     } finally {
       this.paths[i] = 1;
@@ -1731,6 +1898,7 @@ export class World {
       buildings: this.buildings.map((b) => structuredClone(b)),
       routes: this.routes.map((r) => ({ ...r, tiles: r.tiles.map((t) => ({ ...t })) })),
       beach: [...this.beach].flatMap((v, i) => (v ? [i] : [])),
+      ...(this.designs.length ? { designs: structuredClone(this.designs) } : {}),
       ...(plain
         ? {}
         : {
@@ -1763,6 +1931,7 @@ export class World {
     this.money = s.money;
     this.day = s.day;
     this.nextId = s.nextId;
+    this.designs = structuredClone(s.designs ?? []);
     this.paths.fill(0);
     this.occ.fill(0);
     this.buildingsById.clear();

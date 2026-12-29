@@ -1,5 +1,6 @@
 import { dateText, dayOfMonth, duration } from './calendar';
-import { HOTEL_KINDS, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
+import { extraPoints, lodgeOf, startingDesigns, tidyMarks, updateRooms } from './designs';
+import { HOTEL_KINDS, ITEMS, editCost, type ItemKind, summarise, topicsAdded, validInterior, type Interior, type Side } from './mainBuilding';
 import { BUILDINGS } from './buildings';
 import { AUTO_PENALTY, accessOf, matchScore, roomTier, sumNotes, type Match, type Matchable, type Wish } from './match';
 import {
@@ -862,7 +863,7 @@ export class Sim {
   }
 
   hasVacancy(b: Building): boolean {
-    return this.isRoom(b) && this.occupancy(b.id) < this.capacity(b);
+    return this.isRoom(b) && this.occupancy(b.id) < this.capacity(b) && this.world.hasPath(b);
   }
 
   /** Rooms in a room building: two per floor. */
@@ -916,12 +917,73 @@ export class Sim {
   editInterior(id: number, next: Interior, exact?: number): { ok: true; cost: number } | { ok: false; reason: string } {
     const b = this.building(id);
     if (!b?.size || !b.interior) return { ok: false, reason: 'No Main Building there' };
+    next = tidyMarks(b.interior, next, b.size.w, b.size.h);
     const locked = topicsAdded(b.interior, next).find((t) => !this.hasTopic(t));
     if (locked && exact === undefined) return { ok: false, reason: `Research ${NODES.find((n) => n.id === locked)?.name ?? locked} first` };
     const valid = validInterior(b.size.w, b.size.h, next);
     if (!valid.ok) return valid;
     if (summarise(next, b.size.w, b.size.h).rooms < this.mainGuests(id).length) return { ok: false, reason: 'Guests are staying in those rooms' };
     return this.rehouse(id, () => this.world.setInterior(id, next, exact));
+  }
+
+  /** Bring the Main Building's rooms up to their designs (Pass 13): what it does and what it costs. */
+  roomUpdates(id: number, only?: number): { int: Interior; done: number; stuck: number; cost: number } | null {
+    const b = this.building(id);
+    if (!b?.size || !b.interior || !this.world.outdated(b)) return null;
+    const r = updateRooms(b.interior, b.size.w, b.size.h, this.world.designs.filter((d) => only === undefined || d.id === only));
+    if (!r.done && !r.stuck) return null;
+    return { ...r, cost: editCost(b.size.w, b.size.h, b.interior, r.int) };
+  }
+
+  updateMainRooms(id: number, only?: number): { ok: true; cost: number; done: number; stuck: number } | { ok: false; reason: string } {
+    const r = this.roomUpdates(id, only);
+    if (!r) return { ok: false, reason: 'Already up to date' };
+    if (!r.done) return { ok: false, reason: 'No space around those rooms for the new size' };
+    const e = this.editInterior(id, r.int);
+    return e.ok ? { ok: true, cost: e.cost, done: r.done, stuck: r.stuck } : e;
+  }
+
+  /** Everything built from an older version of a design: how many rooms, and what updating them costs (less than 0 is money back). */
+  designUpdates(design: number): { rooms: number; stuck: number; cost: number } {
+    const w = this.world;
+    const lodges = w.buildings.filter((b) => b.design?.id === design && b.parentId === undefined && w.outdated(b));
+    const main = w.buildings.find((b) => b.kind === 'mainBuilding');
+    const inside = main ? this.roomUpdates(main.id, design) : null;
+    return {
+      rooms: lodges.reduce((n, b) => n + w.outdated(b), 0) + (inside?.done ?? 0),
+      stuck: inside?.stuck ?? 0,
+      cost: lodges.reduce((n, b) => n + w.updateCost(b), 0) + (inside?.cost ?? 0),
+    };
+  }
+
+  /** Update every room of a design at once, or none if there aren't the coins. */
+  updateDesign(design: number): { ok: true; cost: number; rooms: number; stuck: number } | { ok: false; reason: string } {
+    const w = this.world;
+    const plan = this.designUpdates(design);
+    if (!plan.rooms) return { ok: false, reason: plan.stuck ? 'No space around those rooms for the new size' : 'Already up to date' };
+    if (plan.cost > w.money) return { ok: false, reason: 'Not enough coins' };
+    const kind = lodgeOf(w.design(design)!);
+    const lodges = w.buildings.filter((b) => b.design?.id === design && b.parentId === undefined && w.outdated(b));
+    const gate = lodges.some((b) => b.kind !== kind) ? this.buildGate(kind) : null;
+    if (gate && !gate.ok) return gate;
+    // Money back comes first, so it can pay for the rest.
+    const main = w.buildings.find((b) => b.kind === 'mainBuilding');
+    const jobs: Array<{ cost: number; run: () => Result }> = lodges.map((b) => ({ cost: w.updateCost(b), run: () => w.updateLodge(b.id) }));
+    const inside = main && this.roomUpdates(main.id, design);
+    if (main && inside?.done) jobs.push({ cost: inside.cost, run: () => this.updateMainRooms(main.id, design) });
+    let failed: Result | null = null;
+    for (const j of jobs.sort((a, b) => a.cost - b.cost)) {
+      const r = j.run();
+      if (!r.ok) failed = r;
+    }
+    if (failed && !failed.ok && jobs.length === 1) return failed;
+    return { ok: true, cost: plan.cost, rooms: plan.rooms, stuck: plan.stuck };
+  }
+
+  /** Whether a design may have a piece: researched, or part of a kind of room you can already build. */
+  canFurnish(kind: ItemKind): boolean {
+    const topic = ITEMS[kind].topic;
+    return !topic || this.hasTopic(topic) || startingDesigns().some((d) => this.research.isUnlocked(lodgeOf(d)) && d.items.some((i) => i.kind === kind));
   }
 
   /** Push a side of the Main Building out or in. */
@@ -1039,12 +1101,14 @@ export class Sim {
 
   /** A Front Desk unlocks auto check-in and makes arrivals wait longer (GDD "Reception / Front Desk"). */
   get hasFrontDesk(): boolean {
-    return this.world.buildings.some((b) => b.kind === 'frontDesk' || b.kind === 'lobbyDesk');
+    return this.world.buildings.some((b) => (b.kind === 'frontDesk' || b.kind === 'lobbyDesk') && this.world.hasPath(b));
   }
 
   /** Nightly rate per party for a room building. */
   roomRate(b: Building): number {
     const tier = this.roomTier(b);
+    const design = this.world.design(b.design?.id);
+    if (design) return roomRateOf(tier, design.price);
     return roomRateOf(tier, this.roomRates[tier] ?? DEFAULT_PRICE);
   }
 
@@ -1105,6 +1169,8 @@ export class Sim {
     if (this.needsElevator(room)) notes.push({ ok: false, text: 'So many stairs!', points: -15 });
     const stars = this.starsOf(room);
     if (stars) notes.push({ ok: true, text: stars >= 2 ? 'What a spot!' : 'Nice spot', points: stars * 3 });
+    const extra = room.design ? extraPoints(this.roomTier(room), room.design.comfort) : 0;
+    if (extra) notes.push({ ok: true, text: 'Well furnished', points: extra });
     if (hasModule(room, 'balconies')) notes.push({ ok: true, text: 'Balconies', points: 8 });
     if (this.upgraded('betterBeds')) notes.push({ ok: true, text: 'Better Beds', points: 5 });
     return { score: sumNotes(notes), notes };
@@ -1178,7 +1244,7 @@ export class Sim {
       const paid = Math.min(this.nightRate(room), g.budget);
       this.world.earn(paid);
       t.roomIncome += paid;
-      const line = this.monthRooms.get(room.id) ?? { buildingId: room.id, name: BUILDINGS[room.kind].name, amount: 0, detail: '' };
+      const line = this.monthRooms.get(room.id) ?? { buildingId: room.id, name: this.world.nameOf(room), amount: 0, detail: '' };
       line.amount += paid;
       this.monthRooms.set(room.id, line);
       this.emit({ type: 'roomPaid', guestId: g.id, buildingId: room.id, amount: paid });
@@ -1276,7 +1342,7 @@ export class Sim {
       if (this.investor.daysLeft <= 0) this.investor = null;
     }
 
-    const offices = this.world.buildings.filter((b) => b.kind === 'researchOffice').length;
+    const offices = this.world.buildings.filter((b) => b.kind === 'researchOffice' && this.world.hasPath(b)).length;
     // With research on the home screen, an office earns a little experience instead.
     if (offices) this.addResearch(this.sharedResearch ? offices * OFFICE_XP : offices * OFFICE_POINTS);
 
@@ -1671,6 +1737,7 @@ export class Sim {
       const b = this.building(e.hubId);
       const def = b && activityOf(b.kind);
       if (!b || !def) continue;
+      if (!this.world.hasPath(b)) continue;
       if (!this.guideFor(b.id, slot)) continue; // no guide: nobody can sign up
       const price = activityPrice(def, this.activityPrice(b.id));
       const quality = this.sessionQuality(b.id);
@@ -1936,11 +2003,11 @@ export class Sim {
     const stars = this.rating;
     const share = coupleShare(stars);
     const bias = this.campaign?.def.guestBias ?? {};
-    const helipad = this.world.buildings.some((b) => b.kind === 'helipad');
+    const helipad = this.world.buildings.some((b) => b.kind === 'helipad' && this.world.hasPath(b));
     const weights = GUEST_TYPE_KEYS.map((t) => {
       const d = GUEST_TYPES[t];
       if (stars < d.minStars) return 0;
-      if (d.needs && !this.world.buildings.some((b) => b.kind === d.needs)) return 0;
+      if (d.needs && !this.world.buildings.some((b) => b.kind === d.needs && this.world.hasPath(b))) return 0;
       let wgt = t === 'backpacker' ? 1 - share : t === 'couple' ? share : d.weight;
       // A Helipad flies VIPs in (GDD).
       if (t === 'vip' && helipad) wgt *= 3;

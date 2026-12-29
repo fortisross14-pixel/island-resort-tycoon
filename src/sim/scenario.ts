@@ -1,4 +1,5 @@
 import { BUILDINGS, type BuildingKind, type DecorTheme } from './buildings';
+import { LODGES } from './designs';
 import { HOTEL_KINDS } from './mainBuilding';
 import { VENUES } from './needs';
 import { Rng } from './rng';
@@ -698,7 +699,7 @@ export class Campaign {
   /** Progress shown for a goal (buildings: how many of that kind stand). */
   progress(g: Goal): number {
     if (g.metric === 'theme') return g.theme && this.sim.appeal.topics().includes(g.theme) ? 1 : 0;
-    return g.metric === 'building' ? this.sim.world.buildings.filter((b) => b.kind === g.building).length : this.metric(g.metric);
+    return g.metric === 'building' ? this.sim.world.buildings.filter((b) => counts(b.kind, g.building)).length : this.metric(g.metric);
   }
 
   /** A medal whose deadline has passed can't be won any more. */
@@ -786,7 +787,7 @@ export class Campaign {
         const best = Math.max(0, ...this.sim.guests.filter((g) => g.roomId !== null).map((g) => g.satisfaction));
         o.progress = Math.min(o.target, Math.round(best));
         if (best >= o.target) this.complete(o);
-      } else if (o.kind === 'build' && o.building && this.sim.world.buildings.some((b) => b.kind === o.building)) {
+      } else if (o.kind === 'build' && o.building && this.sim.world.buildings.some((b) => counts(b.kind, o.building))) {
         this.complete(o);
       }
     }
@@ -881,6 +882,12 @@ export class Campaign {
 }
 
 /** Lay out a mission's existing resort (paths, then worn buildings) at no cost. */
+/** A goal for a room building takes any class at least as good: you may have improved the design. */
+function counts(kind: BuildingKind, wanted?: BuildingKind): boolean {
+  const need = wanted ? LODGES.indexOf(wanted) : -1;
+  return kind === wanted || (need >= 0 && LODGES.indexOf(kind) >= need);
+}
+
 export function applyPrebuilt(world: World, p: Prebuilt): void {
   const money = world.money;
   world.money = 1e9;

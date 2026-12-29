@@ -122,8 +122,6 @@ describe('free buildings', () => {
     const w = island();
     curve(w);
     const p = w.nearestPath(w.dock.x + 4.5, w.dock.y - 6.5, 3)!;
-    const far = w.canPlaceFree('basicRooms', p.x + 5, p.y, 0.4);
-    expect(far).toEqual({ ok: false, reason: 'Must be near a path' });
     expect(w.canPlaceFree('basicRooms', p.x, p.y, 0.4)).toEqual({ ok: false, reason: 'Blocked by a path' });
     const a = w.placeFree('basicRooms', p.x + 1.7, p.y, 0.4);
     expect(a.ok).toBe(true);

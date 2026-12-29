@@ -18,6 +18,8 @@ export interface PlaceOptions {
   /** Off: exactly under the pointer, turned by `turn` alone. */
   snap: boolean;
   moving?: Building;
+  /** The room design going up, if it's one. */
+  design?: number;
 }
 
 /** Gap between a path's edge and a wall. */
@@ -26,10 +28,10 @@ const KERB = 0.1;
 const FLUSH = 0.4;
 
 export function suggest(w: World, kind: BuildingKind, px: number, py: number, o: PlaceOptions): Placement {
-  const test = (p: Pt & { a: number }): Placement => ({ ...p, check: w.canPlaceFree(kind, p.x, p.y, p.a, o.moving) });
+  const test = (p: Pt & { a: number }): Placement => ({ ...p, check: w.canPlaceFree(kind, p.x, p.y, p.a, o.moving, o.design) });
   if (!o.snap) return test({ x: px, y: py, a: o.turn });
-  const def = BUILDINGS[kind];
-  const decor = def.family === 'decor';
+  const def = o.moving?.plot ?? BUILDINGS[kind];
+  const decor = BUILDINGS[kind].family === 'decor';
   const depth = (Math.abs(def.w * Math.sin(o.turn)) + Math.abs(def.h * Math.cos(o.turn))) / 2;
   const stand = depth + PATH_HALF + KERB;
   const path = w.nearestPath(px, py, stand + (decor ? 0.9 : 1.8));
@@ -77,7 +79,7 @@ function beside(px: number, py: number, path: Pt & { angle: number }, stand: num
 
 /** Close a small gap to a neighbour that faces the same way, so rows look built, not dropped. */
 function align(w: World, kind: BuildingKind, p: Pt & { a: number }, moving?: Building): Pt & { a: number } {
-  const size = BUILDINGS[kind];
+  const size = moving?.plot ?? BUILDINGS[kind];
   let dx = 0;
   let dy = 0;
   let best = FLUSH;

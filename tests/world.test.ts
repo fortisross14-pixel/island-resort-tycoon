@@ -55,9 +55,17 @@ describe('paths', () => {
 });
 
 describe('buildings', () => {
-  it('must touch a path', () => {
+  it('can go up without a path, and count as reached once one touches them', () => {
     const w = new World();
-    expect(w.placeBuilding('snackBar', 0, 0, 0)).toEqual({ ok: false, reason: 'Must touch a path' });
+    const d = w.dock;
+    const b = w.placeBuilding('snackBar', d.x + 1, d.y - 3, 0).building!;
+    expect(w.hasPath(b)).toBe(false);
+    // Paths can come and go elsewhere while it waits.
+    spine(w, 1);
+    expect(w.removePath(d.x, d.y - 1).ok).toBe(true);
+    spine(w, 3);
+    expect(w.hasPath(b)).toBe(true);
+    expect(w.removePath(d.x, d.y - 3).ok).toBe(false);
   });
 
   it('cannot overlap paths, buildings or the sea', () => {
@@ -148,7 +156,7 @@ describe('snapshots and undo', () => {
   it('does not record failed edits', () => {
     const w = new World();
     const h = new History(w);
-    h.run(() => w.placeBuilding('snackBar', 0, 0, 0));
+    h.run(() => w.placeBuilding('snackBar', w.dock.x, w.dock.y, 0));
     expect(h.canUndo).toBe(false);
   });
 });

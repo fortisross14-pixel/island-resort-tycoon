@@ -1,8 +1,8 @@
 import { SLOTS, SLOT_NAMES, activityOf, activityPrice, landmarksOn, routeScale, tripMinutes, type Slot } from '../sim/activities';
-import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, floorCost, ratingOf } from '../sim/buildings';
+import { BUILDINGS, ELEVATOR_ABOVE, ELEVATOR_COST, RATING_NAMES, THEME_NAMES, ratingOf } from '../sim/buildings';
 import { NEEDS, NEED_LABELS, PRICE_STEPS, buyChance, priceOf, roomRateOf, type PriceStep } from '../sim/needs';
 import { GUEST_TYPES, type Guest, type Sim, AUTO_ASSIGN_GUESTS, AUTO_MAINTENANCE_ROOMS } from '../sim/sim';
-import { WELCOME_LEVELS, conditionOf, floorsOf, type Building } from '../sim/world';
+import { WELCOME_LEVELS, conditionOf, floorCostOf, floorsOf, type Building } from '../sim/world';
 import { monthYear } from '../sim/calendar';
 import { MAX_MODULES, MODULES, hasModule, modulesFor, type ModuleKind } from '../sim/modules';
 import { NODES } from '../sim/research';
@@ -54,6 +54,10 @@ export class InfoPanel {
       addModule(id: number, kind: ModuleKind): void;
       removeModule(id: number, kind: ModuleKind): void;
       togglePlan(id: number, slot: Slot): void;
+      designPrice(design: number, step: PriceStep): void;
+      editDesign(design: number): void;
+      updateRooms(id: number): void;
+      updateDesign(design: number): void;
     },
   ) {
     this.el = document.createElement('aside');
@@ -71,7 +75,13 @@ export class InfoPanel {
       const price = t.closest<HTMLButtonElement>('[data-price]');
       if (price) this.sim.setPrice(this.subject.id, Number(price.dataset.price) as PriceStep);
       const rate = t.closest<HTMLButtonElement>('[data-rate]');
-      if (rate) this.sim.setRoomRate(Number(rate.dataset.tier), Number(rate.dataset.rate) as PriceStep);
+      if (rate?.dataset.design) this.actions.designPrice(Number(rate.dataset.design), Number(rate.dataset.rate) as PriceStep);
+      else if (rate) this.sim.setRoomRate(Number(rate.dataset.tier), Number(rate.dataset.rate) as PriceStep);
+      const edit = t.closest<HTMLElement>('[data-editdesign]');
+      if (edit) return this.actions.editDesign(Number(edit.dataset.editdesign));
+      if (t.closest('[data-newer]')) this.actions.updateRooms(this.subject.id);
+      const all = t.closest<HTMLElement>('[data-newerall]');
+      if (all) this.actions.updateDesign(Number(all.dataset.newerall));
       if (t.closest('[data-floor]')) this.actions.addFloor(this.subject.id);
       if (t.closest('[data-elevator]')) this.actions.addElevator(this.subject.id);
       if (t.closest('[data-repair]')) this.actions.repair(this.subject.id);
@@ -141,7 +151,7 @@ export class InfoPanel {
     this.title.textContent = def.name;
     const room = g.roomId !== null ? this.sim.world.buildings.find((b) => b.id === g.roomId) : undefined;
     const roomLine = room
-      ? `${BUILDINGS[room.kind].name} · ${VERDICTS[verdictOf(g.roomScore)].icon} ${VERDICTS[verdictOf(g.roomScore)].name} ${g.roomScore}`
+      ? `${this.sim.world.nameOf(room)} · ${VERDICTS[verdictOf(g.roomScore)].icon} ${VERDICTS[verdictOf(g.roomScore)].name} ${g.roomScore}`
       : g.leaving
         ? 'Heading home'
         : 'Waiting for a room';
@@ -162,7 +172,17 @@ export class InfoPanel {
 
   private buildingHtml(b: Building | undefined): string | null {
     if (!b) return null;
-    this.title.textContent = BUILDINGS[b.kind].name;
+    this.title.textContent = this.sim.world.nameOf(b);
+    return this.pathHtml(b) + this.bodyHtml(b);
+  }
+
+  /** Built, but guests can't get there yet (Pass 13). */
+  private pathHtml(b: Building): string {
+    if (this.sim.world.hasPath(b)) return '';
+    return `<p class="nopath"><b>No path yet.</b> ${BUILDINGS[b.kind].passive ? 'Lay a footpath to the beach' : 'Lay a footpath to it'} and guests can use it.</p>`;
+  }
+
+  private bodyHtml(b: Building): string {
     const def = this.sim.venueDef(b);
     const kind = BUILDINGS[b.kind];
     const extra = this.spotHtml(b);
@@ -312,15 +332,29 @@ export class InfoPanel {
   /** What a room is and who it suits, before anything else about it (Pass 11). */
   private roomFitHtml(b: Building): string {
     const tier = this.sim.roomTier(b);
-    return `<p class="roomclass"><b>${className(tier)}</b>${classStars(tier)}</p>${fitHtml(this.sim, b)}<h4 class="sub">The building</h4>`;
+    return `<p class="roomclass"><b>${className(tier)}</b>${classStars(tier)}</p>${this.newerHtml(b)}${fitHtml(this.sim, b)}<h4 class="sub">The building</h4>`;
+  }
+
+  /** The design has changed since this was built: what updating costs, or gives back (Pass 13). */
+  private newerHtml(b: Building): string {
+    const w = this.sim.world;
+    const d = w.design(b.design?.id);
+    if (!d || !w.outdated(b)) return '';
+    const say = (n: number) => (n < 0 ? `${coin}+${(-n).toLocaleString('en-US')} back` : `${coin}${n.toLocaleString('en-US')}`);
+    const all = this.sim.designUpdates(d.id);
+    const here = w.outdated(b);
+    return `<div class="newer-box"><p><b>↑ Your ${d.name} design has changed.</b> These rooms are still the old one.</p>
+      <button data-newer class="urgent">Update this building <span>${say(w.updateCost(b))}</span></button>
+      ${all.rooms > here ? `<button data-newerall="${d.id}">Update all ${all.rooms} rooms <span>${say(all.cost)}</span></button>` : ''}</div>`;
   }
 
   private roomHtml(b: Building): string {
     const tier = this.sim.roomTier(b);
-    const step = this.sim.roomRates[tier] ?? 2;
+    const design = this.sim.world.design(b.design?.id);
+    const step = design?.price ?? this.sim.roomRates[tier] ?? 2;
     const rates = PRICE_STEPS.map(
       (p, i) =>
-        `<button data-rate="${i}" data-tier="${tier}" class="${i === step ? 'on' : ''}"><span>${p.label}</span><b>${roomRateOf(tier, i as PriceStep)}</b></button>`,
+        `<button data-rate="${i}" data-tier="${tier}" ${design ? `data-design="${design.id}"` : ''} class="${i === step ? 'on' : ''}"><span>${p.label}</span><b>${roomRateOf(tier, i as PriceStep)}</b></button>`,
     ).join('');
     const lodgers = this.sim.guests.filter((g) => g.roomId === b.id);
     const rows = lodgers.length
@@ -330,8 +364,8 @@ export class InfoPanel {
       : '<li class="muted">Empty</li>';
     return `
       <h4 class="sub">Price a night</h4>
-      <div class="prices" role="group" aria-label="Price a night, every ${className(tier)}">${rates}</div>
-      <p class="estimate">For every ${className(tier)}${this.sim.living ? `, +10% for each spot star: <b>${this.sim.nightRate(b)}</b> here` : ''}. Guests pay up to their budget.</p>
+      <div class="prices" role="group" aria-label="Price a night, every ${design?.name ?? className(tier)}">${rates}</div>
+      <p class="estimate">For every ${design ? `${design.name} room` : className(tier)}${this.sim.living ? `, +10% for each spot star: <b>${this.sim.nightRate(b)}</b> here` : ''}. Guests pay up to their budget.</p>
       <dl>
         <dt>Tonight</dt><dd>${coin}${lodgers.filter((g) => !g.leaving).reduce((sum, g) => sum + Math.min(this.sim.nightRate(b), g.budget), 0)} expected</dd>
         <dt>Rooms</dt><dd>${lodgers.length} of ${this.sim.capacity(b)} taken</dd>
@@ -339,9 +373,10 @@ export class InfoPanel {
         <dt>Built</dt><dd>${monthYear(b.builtDay)}</dd>
       </dl>
       <div class="floor-actions">
+        ${design ? `<button data-editdesign="${design.id}">Change the ${design.name} design</button>` : ''}
         ${
           floorsOf(b) < this.sim.maxFloors
-            ? `<button data-floor>+ Add floor <span>${coin}${floorCost(b.kind).toLocaleString('en-US')}</span></button>`
+            ? `<button data-floor>+ Add floor <span>${coin}${floorCostOf(b).toLocaleString('en-US')}</span></button>`
             : `<small class="muted">${this.sim.maxFloors < 6 ? 'Research Tall Buildings for more floors' : 'As tall as it gets'}</small>`
         }
         ${

@@ -1,4 +1,5 @@
 import type { BuildingKind } from './buildings';
+import type { Mark } from './designs';
 
 /**
  * The Main Building (Pass 8, rebuilt in Pass 10): one big building you lay out yourself.
@@ -129,6 +130,15 @@ export function comfortOf(r: { items: Array<{ kind: ItemKind }>; windows: number
   return parts;
 }
 
+/** A bedroom's class, 1 to 4, from its size, its comfort and whether it has a bathroom. */
+export function classOf(area: number, comfort: number, bath: boolean): number {
+  let cls = 1;
+  CLASSES.forEach((k, i) => {
+    if (i > 0 && bath && area >= k.area && comfort >= k.comfort) cls = i + 1;
+  });
+  return cls;
+}
+
 // ---------- the plan ----------
 
 export interface Floor {
@@ -139,6 +149,8 @@ export interface Floor {
   /** One letter a cell, row by row. */
   use: string;
   items: Item[];
+  /** Bedrooms built from a room design (designs.ts); none when absent. */
+  marks?: Mark[];
 }
 
 export interface Interior {
@@ -190,7 +202,7 @@ export function edgeInfo(w: number, h: number, e: number): EdgeInfo {
 
 const edgeCount = (w: number, h: number) => (w + 1) * h + w * (h + 1);
 /** The four edges of a cell: back, right, front, left (rot 0 has its back to the first). */
-const cellEdges = (w: number, h: number, x: number, y: number) => [edgeH(w, h, x, y), edgeV(w, x + 1, y), edgeH(w, h, x, y + 1), edgeV(w, x, y)];
+export const cellEdges = (w: number, h: number, x: number, y: number) => [edgeH(w, h, x, y), edgeV(w, x + 1, y), edgeH(w, h, x, y + 1), edgeV(w, x, y)];
 
 export const doorColumn = (int: Interior, w: number) => Math.max(0, Math.min(w - 1, int.door ?? Math.floor(w / 2)));
 export const stairsCell = (int: Interior) => int.stairs ?? 0;
@@ -232,6 +244,8 @@ export interface Room {
   units: number;
   quality: number;
   kind: BuildingKind | null;
+  /** The design it was built from, if any. */
+  design?: Mark;
 }
 
 interface Areas {
@@ -337,7 +351,9 @@ export function roomsOf(int: Interior, w: number, h: number): Room[] {
         windows += (x === 0 ? 1 : 0) + (x === w - 1 ? 1 : 0) + (y === 0 ? 1 : 0) + (y === h - 1 ? 1 : 0);
       }
       const reached = r.reached.has(id) && (floor === 0 || stairsOk);
-      out.push(judge({ floor, cells, use: uses[id], area: cells.length, items, windows, reached, passage: r.passage.has(id), noisy: noisyBy.has(id) }, inside.has(stairs) || (floor === 0 && inside.has(door)), floor > 0 && !stairsOk));
+      const room = judge({ floor, cells, use: uses[id], area: cells.length, items, windows, reached, passage: r.passage.has(id), noisy: noisyBy.has(id) }, inside.has(stairs) || (floor === 0 && inside.has(door)), floor > 0 && !stairsOk);
+      const mark = room.use === 'bedroom' ? fl.marks?.find((m) => m.c === cells[0]) : undefined;
+      out.push(mark ? { ...room, design: mark } : room);
     });
   });
   return out;
@@ -359,10 +375,7 @@ function judge(r: Pick<Room, 'floor' | 'cells' | 'use' | 'area' | 'items' | 'win
   const room: Room = { ...r, why, works: r.use !== 'hall' && !why, comfort: 0, cls: 0, units: 0, quality: 0, kind: d.kind ?? null };
   if (r.use === 'bedroom') {
     room.comfort = Math.max(0, comfortOf(r).reduce((c, p) => c + p.points, 0));
-    let cls = 1;
-    CLASSES.forEach((k, i) => {
-      if (i > 0 && r.area >= k.area && room.comfort >= k.comfort && n('bath')) cls = i + 1;
-    });
+    const cls = classOf(r.area, room.comfort, !!n('bath'));
     room.cls = cls;
     room.quality = cls;
     room.units = 1;
@@ -627,7 +640,7 @@ export function setUse(int: Interior, w: number, h: number, f: number, cell: num
   return addDoors(settle(out, w, h, f), w, h, f);
 }
 
-function doorCells(fl: Floor, w: number, h: number): Set<number> {
+export function doorCells(fl: Floor, w: number, h: number): Set<number> {
   return new Set(fl.doors.flatMap((e) => { const i = edgeInfo(w, h, e); return [i.a, i.b].filter((c): c is number => c !== null); }));
 }
 
@@ -784,7 +797,7 @@ export function resizeInterior(int: Interior, w: number, h: number, side: Side, 
         if (fl.use[cy * w + cx] === '.') continue;
         walls.add(side === 'left' ? edgeV(nw, 1, k) : side === 'right' ? edgeV(nw, w, k) : side === 'back' ? edgeH(nw, nh, k, 1) : edgeH(nw, nh, k, h));
       }
-    out.floors.push({ walls: [...walls].sort((p, q) => p - q), doors: fl.doors.map(map).filter((e) => e >= 0), use: use.join(''), items: fl.items.map((it) => ({ ...it, x: it.x + dx, y: it.y + dy })) });
+    out.floors.push({ walls: [...walls].sort((p, q) => p - q), doors: fl.doors.map(map).filter((e) => e >= 0), use: use.join(''), items: fl.items.map((it) => ({ ...it, x: it.x + dx, y: it.y + dy })), ...(fl.marks ? { marks: fl.marks.filter((m) => keep(m.c % w, Math.floor(m.c / w))).map((m) => ({ ...m, c: (Math.floor(m.c / w) + dy) * nw + (m.c % w) + dx })) } : {}) });
   }
   out.floors.forEach((_, f) => addDoors(settle(out, nw, nh, f), nw, nh, f));
   const door = (nh - 1) * nw + out.door;
