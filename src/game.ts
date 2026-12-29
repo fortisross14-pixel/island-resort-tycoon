@@ -43,6 +43,7 @@ import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
 import { RoomDesigner, type DesignerView } from './ui/designer';
 import { ownStrokes } from './ui/lookButtons';
+import { CheckInChallenge } from './ui/checkIn';
 import { MapFlags, type MapFlag } from './render/mapFlags';
 import { LODGES, designClass, designComfort, designCost, lodgeOf } from './sim/designs';
 import { VERDICTS, fitHtml } from './ui/fitView';
@@ -159,6 +160,8 @@ export class Game {
   /** Pass 13: the room designer, and whether it was opened from the Main Building. */
   private designer!: RoomDesigner;
   private backToMain = false;
+  /** Pass 17: the check-in challenge. */
+  private challenge!: CheckInChallenge;
   private flags!: MapFlags;
   private mainDraw: { from: Pt; rect: Rect } | null = null;
   /** Medals won at the moment on screen, and the speed to go back to (Pass 5). */
@@ -426,9 +429,11 @@ export class Game {
         onPlay: (c) => this.startNewGame(c),
         onContinue: () => {},
         onBuy: (id) => this.buyResearch(id),
+        onChallenge: () => this.challenge.show(),
       },
       () => ({ name: this.sim.campaign?.def.name ?? 'Sandbox', when: monthYear(this.world.day) }),
     );
+    this.challenge = new CheckInChallenge(hudRoot, this.sfx, () => this.stage.requestRender());
     this.coach = new Coach(hudRoot, {
       state: () => this.coachState(),
       // Missions about the Main Building teach that first.
@@ -565,7 +570,7 @@ export class Game {
   /** Per animation frame: advance the fixed-tick sim, then move the views. */
   private frame(dt: number): boolean {
     // The Main Building's editor fills the screen: time waits, and nothing is drawn behind it.
-    if (this.interior.open || this.designer.open) return false;
+    if (this.interior.open || this.designer.open || this.challenge.open) return false;
     if (this.panKeys.size) this.panByKeys(dt);
     if (this.fling) {
       const f = this.fling;

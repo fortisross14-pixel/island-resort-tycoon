@@ -72,7 +72,25 @@ export class Sound {
     const now = this.ctx.currentTime;
     if (now - (this.last.get(name) ?? -1) < 0.07) return;
     this.last.set(name, now);
-    for (const n of RECIPES[name]) {
+    this.notes(RECIPES[name], now);
+  }
+
+  /** A guest finds their room: the better the match, the higher it rings; a poor one is a soft thud. `run`: perfect ones in a row, each a step up. */
+  match(hearts: number, perfect: boolean, run = 0): void {
+    if (!this.enabled || !this.ctx || !this.master || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const thump: Note = { f: 190, t: 0, d: 0.12, type: 'triangle', g: 0.2, to: 110 };
+    if (hearts <= 0) return this.notes([{ ...thump, d: 0.2, g: 0.24, to: 70 }, { f: 233, t: 0.05, d: 0.22, type: 'triangle', g: 0.07, to: 196 }], now);
+    // A pentatonic scale, so any two in a row sound good together.
+    const at = (i: number) => 440 * 2 ** ([0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5));
+    const step = Math.min(6, Math.floor(hearts / 2)) + (perfect ? Math.min(6, run - 1) : 0);
+    const chord = perfect ? [0, 2, 4] : hearts >= 4 ? [0, 2] : [0];
+    this.notes([thump, ...chord.map((c, i): Note => ({ f: at(step + c), t: 0.03 + i * 0.07, d: 0.22 + i * 0.08, type: 'sine', g: 0.11 }))], now);
+  }
+
+  private notes(notes: Note[], now: number): void {
+    if (!this.ctx || !this.master) return;
+    for (const n of notes) {
       const o = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       const t0 = now + n.t;

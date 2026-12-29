@@ -15,6 +15,8 @@ export const KEYS = {
   settings: 'irt.settings.v1',
   profile: 'irt.profile.v1',
   coach: 'irt.coach.done',
+  /** Best score in the check-in challenge. */
+  checkin: 'irt.checkin.v1',
 } as const;
 export type Key = (typeof KEYS)[keyof typeof KEYS];
 

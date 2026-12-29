@@ -533,3 +533,21 @@ Feedback: the room designer didn't look like the rest of the game.
       buttons. "Plan" shows it from above for exact work.
 - [x] **Pick what you see.** Furniture is picked up by any part of it, not only its tile.
 - [x] **No lost taps.** The browser used to swallow a tap made right after a swipe.
+
+## Pass 17 — The check-in challenge ✅
+
+First step of closing the game loop: is placing guests fun on its own, with nothing to win?
+
+- **A separate five minutes** from the home screen. It has its own little island (ten fixed rooms, a
+  pool, a bar) and never touches the player's resort. Only the best score is kept.
+- **Rules** (`src/sim/checkin.ts`): room class, one wish, and the neighbours along the paths. The
+  next three boats are visible and rooms are taken for a while, so it pays to plan. What the preview
+  shows is exactly what's added. New kinds of guest bring new rules; numbers don't grow.
+- **Balance**: `tests/checkinBots.ts` plays it four ways. Best room beats random, minding the
+  neighbours beats that, and planning for the next boats beats grabbing by a quarter or more.
+- **Feel**: drag and drop, or tap, look and confirm; neighbours smile or frown before you let go;
+  a better match rings higher, and perfect ones in a row climb a scale. A streak is only sound and
+  sparkle, so it never pushes a worse choice.
+
+Next, only if it's fun: hearts and a monthly choice of boat, seasons, three upgrades to bring along,
+regulars, then rebalancing.

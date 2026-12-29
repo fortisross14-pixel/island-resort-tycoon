@@ -5,7 +5,7 @@ import { mat } from './models';
 import { clipFrames, guestFigures, guestMesh, type GuestClip, type GuestFigure } from './guestModels';
 import type { Stage } from './stage';
 
-const SHIRTS: Record<Guest['type'], string[]> = {
+export const SHIRTS: Record<Guest['type'], string[]> = {
   backpacker: ['#ff9f43', '#f7d046', '#7bc96f', '#4fb0e8'],
   couple: ['#ff7aa8', '#ffffff', '#b38cf0', '#ff6b6b'],
   family: ['#4fb0e8', '#7bc96f', '#ffd166', '#ff9f43'],
@@ -22,9 +22,9 @@ const PARTY_OFFSETS: Array<[number, number]> = [
   [-0.16, 0.2],
   [0.06, 0.32],
 ];
-const SKIN = ['#f4cfa8', '#d9a47a', '#a8724c', '#7a4f33'];
-const BOTTOMS = ['#3f6fb5', '#2e2d3a', '#e8dcc0', '#c0392b', '#2ec4b6', '#7a5534', '#ffffff'];
-const HAIRS = ['#2a1d15', '#5a3a22', '#b88a4a', '#e8d08a', '#1a1a1a', '#8a3a22'];
+export const SKIN = ['#f4cfa8', '#d9a47a', '#a8724c', '#7a4f33'];
+export const BOTTOMS = ['#3f6fb5', '#2e2d3a', '#e8dcc0', '#c0392b', '#2ec4b6', '#7a5534', '#ffffff'];
+export const HAIRS = ['#2a1d15', '#5a3a22', '#b88a4a', '#e8d08a', '#1a1a1a', '#8a3a22'];
 
 const BROLLY = ['#ff6b6b', '#ffd166', '#4fb0e8', '#7bc96f', '#b38cf0', '#ffffff'];
 

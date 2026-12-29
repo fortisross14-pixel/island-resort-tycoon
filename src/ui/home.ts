@@ -84,6 +84,8 @@ export interface HomeHandlers {
   onPlay(choice: NewGameChoice): void;
   onContinue(): void;
   onBuy(nodeId: string): void;
+  /** The check-in challenge, which leaves the resort alone. */
+  onChallenge(): void;
 }
 
 /**
@@ -156,6 +158,7 @@ export class HomeScreen {
         this.hide();
         return this.h.onPlay({ scenario: play.dataset.playMission!, tutorial: !!guide?.checked });
       }
+      if (t.closest('[data-challenge]')) return this.h.onChallenge();
       if (t.closest('[data-sandbox]')) {
         this.detail = null;
         this.hide();
@@ -282,7 +285,8 @@ export class HomeScreen {
       ? `<button class="mission sandbox" data-sandbox><span class="m-top"><b>Sandbox</b></span><span class="m-sub"><span>Every building, 50,000 coins, no goals</span><i class="chev" aria-hidden="true">›</i></span></button>`
       : `<div class="mission sandbox locked"><span class="m-top"><b>Sandbox</b></span><span class="m-sub"><span class="lock">🔒 A medal on both beginner missions</span></span></div>`;
     const islandLock = p.islandOpen(def.id) || !archOpen ? '' : `<p class="lock-note">🔒 Opens at ${pointsToOpen(def.id)} points in ${arch.name} (you have ${points})</p>`;
-    return `${upHtml}${tabs}${archHead}${gate}<div class="sea-map ${arch.id}">${isles}</div>
+    const challenge = '<button class="next-up ci-open" data-challenge><span>🛎️</span><div><small>Five minutes · no coins</small><b>Check-in challenge</b></div><i class="chev" aria-hidden="true">›</i></button>';
+    return `${upHtml}${challenge}${tabs}${archHead}${gate}<div class="sea-map ${arch.id}">${isles}</div>
       <section class="island-card">
         <h2>${def.name} <small>${def.scale} island</small></h2>${islandLock}
         <p class="muted">${def.blurb}</p>
