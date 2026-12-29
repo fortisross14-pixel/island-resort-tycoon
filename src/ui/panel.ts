@@ -12,6 +12,8 @@ import { topicNote } from './hud';
 import { starText } from '../sim/spots';
 import { verdictOf } from '../sim/match';
 import type { GuestType } from '../sim/sim';
+import { TRAITS } from '../sim/regulars';
+import { askLine } from './regularView';
 import { VERDICTS, className, classStars, fitHtml, notesHtml, pickFit } from './fitView';
 
 type Subject = { kind: 'guest'; id: number } | { kind: 'building'; id: number } | null;
@@ -149,8 +151,8 @@ export class InfoPanel {
 
   private guestHtml(g: Guest | undefined): string | null {
     if (!g || g.state === 'gone') return null;
-    const def = GUEST_TYPES[g.type];
-    this.title.textContent = def.name;
+    const who = this.sim.regularOf(g);
+    this.title.textContent = who ? `★ ${who.name}` : GUEST_TYPES[g.type].name;
     const room = g.roomId !== null ? this.sim.world.buildings.find((b) => b.id === g.roomId) : undefined;
     const roomLine = room
       ? `${this.sim.world.nameOf(room)} · ${VERDICTS[verdictOf(g.roomScore)].icon} ${VERDICTS[verdictOf(g.roomScore)].name} ${g.roomScore}`
@@ -160,6 +162,7 @@ export class InfoPanel {
     const stay = g.leaving ? 'Leaving on the next ferry' : `${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'} left`;
     return `
       <p class="thought">“${g.thought}”</p>
+      ${who ? `<p class="rg-line"><b>${askLine(this.sim, g)}</b><small>Gives ${TRAITS[who.trait].gift}</small></p>` : ''}
       ${bar(g.satisfaction, `${mood(g.satisfaction)}`)}
       <div class="meters">${NEEDS.map((n) => bar(g.needs[n], NEED_LABELS[n])).join('')}</div>
       <dl>

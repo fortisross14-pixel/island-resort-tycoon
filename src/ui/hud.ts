@@ -17,6 +17,7 @@ import type { Branch, NodeStatus, ResearchNode } from '../sim/research';
 import { LIKES } from '../sim/ratings';
 import { tabsHtml, treeHtml } from './researchTree';
 import { GUEST_TYPES, PATIENCE_SECONDS, type Guest } from '../sim/sim';
+import type { Building } from '../sim/world';
 
 export type DesignItem = `design:${number}`;
 export type TrayItem = BuildingKind | 'path' | 'land' | 'bulldoze' | 'beach' | 'designer' | DesignItem;
@@ -123,6 +124,9 @@ export interface HudHandlers {
   upgrades(picked: string | null, open: boolean): string;
   /** What each kind of guest wants, here. */
   guestGuide(): string;
+  /** A regular's own name, or the kind of guest; and what a regular asks for, in this room (Pass 21). */
+  guestName(g: Guest): string;
+  guestAsk(g: Guest, room: Building | null): string;
   onGoals(): void;
   onToggleSound(): void;
   onToggleMotion(): void;
@@ -985,7 +989,7 @@ export class Hud {
       .map(({ guest: g, room, mood }) => {
         const face = mood >= 70 ? '😊' : mood >= 45 ? '🙂' : mood >= 25 ? '😐' : '☹️';
         const left = `${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}`;
-        return `<button class="stay-row" role="listitem" data-stay="${g.id}"><span class="icon">${peopleIcon(g)}</span><b>${GUEST_TYPES[g.type].name}${g.size > 1 ? ` · ${g.size}` : ''}</b><span class="room">${room}</span><span class="left">${left}</span><span class="mood" title="Happiness ${Math.round(mood)}">${face}</span></button>`;
+        return `<button class="stay-row" role="listitem" data-stay="${g.id}"><span class="icon">${peopleIcon(g)}</span><b>${this.handlers.guestName(g)}${g.size > 1 ? ` · ${g.size}` : ''}</b><span class="room">${room}</span><span class="left">${left}</span><span class="mood" title="Happiness ${Math.round(mood)}">${face}</span></button>`;
       })
       .join('');
     for (const b of el.querySelectorAll<HTMLElement>('[data-stay]')) b.addEventListener('click', () => this.handlers.onSelectStaying(Number(b.dataset.stay)));
@@ -996,7 +1000,7 @@ export class Hud {
   }
 
   /** The picked party: what they want, and the best free room for them with its reasons. */
-  setOffer(g: Guest | null, o: { name: string; tier: number; match: Match; at: number; of: number } | null): void {
+  setOffer(g: Guest | null, o: { room: Building; name: string; tier: number; match: Match; at: number; of: number } | null): void {
     const el = this.guestPane.querySelector<HTMLElement>('[data-offer]')!;
     el.hidden = !g;
     // While someone waits, the sheet stays short so the rooms show above it.
@@ -1005,7 +1009,8 @@ export class Hud {
     const def = GUEST_TYPES[g.type];
     const bw = boatDef(g.boat)?.wish;
     const ask = bw ? `${boatDef(g.boat)!.icon} ${wishText(bw)}` : '';
-    const want = `<p class="want"><b>${def.name}</b> wants a ${className(def.tier)}${classStars(def.tier)} up to ${UI.coin}${g.budget} · ${g.wishes.map((w) => WISHES[w].label).join(' · ')}${ask ? ` · <b>${ask}</b>` : ''}</p>`;
+    const asks = this.handlers.guestAsk(g, o?.room ?? null);
+    const want = `<p class="want"><b>${this.handlers.guestName(g)}</b> wants a ${className(def.tier)}${classStars(def.tier)} up to ${UI.coin}${g.budget} · ${g.wishes.map((w) => WISHES[w].label).join(' · ')}${ask ? ` · <b>${ask}</b>` : ''}</p>${asks ? `<p class="want rg-line"><b>${asks}</b></p>` : ''}`;
     const v = o ? verdictOf(o.match.score) : 'poor';
     el.innerHTML = o
       ? `${want}<div class="rfit-room">
@@ -1031,13 +1036,14 @@ export class Hud {
   private guestCard(g: Guest): HTMLElement {
     const def = GUEST_TYPES[g.type];
     const boat = boatDef(g.boat);
+    const name = this.handlers.guestName(g);
     const b = document.createElement('button');
     b.className = 'card guest';
     const wishes = g.wishes
       .map((w) => `<span class="wish" title="${WISHES[w].label}">${WISH_ICONS[w]}</span>`)
       .join('');
-    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><b class="gname">${def.name}</b><span class="gmood ${MOOD_OF[g.type]}">${boat ? `${boat.icon} ` : ''}${MOOD_WORDS[MOOD_OF[g.type]]}</span><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
-    const label = `${def.name}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
+    b.innerHTML = `<span class="icon">${peopleIcon(g)}</span><b class="gname">${g.regular ? '★ ' : ''}${name}</b><span class="gmood ${MOOD_OF[g.type]}">${boat ? `${boat.icon} ` : ''}${MOOD_WORDS[MOOD_OF[g.type]]}</span><span class="gmeta"><b>${g.nightsLeft}</b>night${g.nightsLeft === 1 ? '' : 's'}</span><span class="gmeta">${UI.coin}<b>${g.budget}</b>/night</span><span class="wishes">${wishes}</span><span class="patience"><i></i></span>`;
+    const label = `${name}${g.regular ? `, your regular (${def.name})` : ''}${g.size > 2 ? ` of ${g.size}` : ''}: ${g.nightsLeft} night${g.nightsLeft === 1 ? '' : 's'}, budget ${g.budget} a night, wants ${g.wishes.map((w) => WISHES[w].label.toLowerCase()).join(', ')}`;
     b.title = label;
     b.setAttribute('aria-label', label);
     b.addEventListener('pointerdown', (e) => {

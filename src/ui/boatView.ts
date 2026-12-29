@@ -1,6 +1,7 @@
-import { HEARTS_MAX, MOOD_OF, MOOD_WORDS, THANKS, boatDef, boatParties, canPay, type BoatDef, type BoatTrip, type BoatWish } from '../sim/boats';
+import { HEARTS_MAX, MOOD_OF, MOOD_WORDS, THANKS, boatDef, boatParties, type BoatDef, type BoatTrip, type BoatWish } from '../sim/boats';
 import { PLURAL, TYPES } from '../sim/fit';
 import type { Wish } from '../sim/match';
+import { regularsWay } from './regularView';
 import { LOYAL_PARTIES, GUEST_TYPES, type GuestType, type Sim } from '../sim/sim';
 
 /** The words and cards for hearts and special boats (Pass 18). */
@@ -16,6 +17,7 @@ export const wishText = (w: BoatWish) => `${w.need} ${where(w)}`;
 export const costHtml = (b: BoatDef, sim: Sim) => {
   const cost = Object.entries(b.cost) as Array<[GuestType, number]>;
   if (!cost.length) return '<span class="bt-cost free">Free</span>';
+  if (sim.harbour.pass) return '<span class="bt-cost free">⚓ No hearts this time</span>';
   return cost
     .map(([t, n]) => {
       const have = sim.harbour.hearts[t] ?? 0;
@@ -31,7 +33,7 @@ export function boatCards(sim: Sim, chosen: string[]): string {
   const cards = sim.boatOffers
     .map((b) => {
       const on = chosen.includes(b.id);
-      const ok = canPay(b.cost, sim.harbour.hearts);
+      const ok = sim.canAfford(b);
       return `<button class="bt ${on ? 'on' : ''}" data-boat="${b.id}" aria-pressed="${on}" ${ok ? '' : 'disabled'}>
         <span class="bt-icon" aria-hidden="true">${b.icon}</span><b>${b.name}</b>
         ${b.id === goal ? '<span class="sn-tag">Your goal</span>' : ''}
@@ -75,7 +77,7 @@ export function wayHtml(sim: Sim): string {
     .join('');
   const hearts = TYPES.filter((t) => sim.harbour.hearts[t]).map((t) => `<span class="heart" title="${GUEST_TYPES[t].name} hearts (most you can keep: ${HEARTS_MAX})">${GUEST_ICONS[t]} ${sim.harbour.hearts[t]}</span>`);
   const loyal = sim.favourite ? `<span class="way-boat">💌 <b>Loyalty Card:</b> ${LOYAL_PARTIES} more ${PLURAL[sim.favourite].replace(/^(?!VIP)./, (c) => c.toLowerCase())} each month</span>` : '';
-  return `<span class="way-next"><b>Next:</b> ${next.length ? next.map((t) => `${GUEST_ICONS[t]} ${GUEST_TYPES[t].name}`).join(' · ') : 'no more this month'}</span>${boats}${loyal}<span class="way-hearts"><b>♥</b> ${hearts.length ? hearts.join('') : 'none yet'}</span>`;
+  return `<span class="way-next"><b>Next:</b> ${next.length ? next.map((t) => `${GUEST_ICONS[t]} ${GUEST_TYPES[t].name}`).join(' · ') : 'no more this month'}</span>${regularsWay(sim)}${boats}${loyal}<span class="way-hearts"><b>♥</b> ${hearts.length ? hearts.join('') : 'none yet'}</span>`;
 }
 
 /** Who gets on with whom, for "What guests want". */

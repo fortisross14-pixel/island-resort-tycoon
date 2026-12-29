@@ -15,6 +15,10 @@ export interface Review {
   buildingId: number | null;
   /** Stars per resort rating (Pass 4); older reviews only have the overall. */
   cats?: Partial<Record<RatingCategory, number>>;
+  /** A regular's name (Pass 21). */
+  by?: string;
+  /** Counts for the rating, but isn't shown again: a travel writer's readers. */
+  echo?: boolean;
 }
 
 /** Something a guest will remember when writing their review. */

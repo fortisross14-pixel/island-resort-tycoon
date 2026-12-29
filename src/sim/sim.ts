@@ -1,3 +1,4 @@
+import { FOODIE_HEARTS, FRIENDS, INVITE_XP, REGULARS_MAX, REGULAR_MOOD, TIP, WRITER_REVIEWS, meetRegular, type Regular } from './regulars';
 import { dateText, dayOfMonth, duration } from './calendar';
 import { UPGRADES, UPGRADE_SLOTS, isUpgrade } from './upgrades';
 import { extraPoints, isStarter, lodgeOf, startingDesigns, tidyMarks, updateRooms } from './designs';
@@ -69,7 +70,7 @@ import {
 } from './activities';
 import { Campaign, type CampaignState, scenarioDef } from './scenario';
 import { Rng } from './rng';
-import { FIRST_GOAL, MORE_XP, drawGoals, freshSeason, freshTally, goalProgress, groupAround, lastMonth, type Season, type SeasonGoal } from './season';
+import { FIRST_GOAL, MORE_XP, SEASON_MONTHS, drawGoals, freshSeason, freshTally, goalProgress, groupAround, lastMonth, type Season, type SeasonGoal } from './season';
 import { eventById, ISLAND_EVENTS, type IslandEvent, type Outcome } from './islandEvents';
 import { MODULES, hasModule } from './modules';
 import { spotOf, type Spot } from './spots';
@@ -325,6 +326,9 @@ export interface Guest {
   kept?: boolean;
   /** You found them a great room yourself: they'll give a heart if they leave happy. */
   byHand?: boolean;
+  /** One of your regulars (Pass 21), and whether they got what they asked for. */
+  regular?: number;
+  asked?: boolean;
   state: GuestState;
   /** World position (tile units; tile (x,y) centre = x+0.5, y+0.5). */
   x: number;
@@ -358,10 +362,12 @@ export interface Ferry {
    * Pass 8: the month's runs. The month's arrivals come on several trips spread over the
    * month (times in schedule minutes), so new parties keep turning up at the pier.
    */
-  runs?: Array<{ at: number; parties: number; types?: GuestType[]; boat?: string }>;
+  runs?: Array<{ at: number; parties: number; types?: GuestType[]; boat?: string; regular?: number }>;
   /** Who is still to come ashore, when that was settled beforehand, and the special boat they're on. */
   aboard?: GuestType[];
   boat?: string;
+  /** A regular, who comes ashore first. */
+  regular?: number;
   runMonth?: number;
   dockedAt?: number;
 }
@@ -546,6 +552,10 @@ export type SimEvent =
   | { type: 'ferryDocked'; guests: number; boat?: string }
   /** A party you placed went home happy (Pass 18). */
   | { type: 'heart'; guestType: GuestType; have: number }
+  /** Someone you hosted brilliantly is now a regular. */
+  | { type: 'newRegular'; regular: Regular }
+  /** A regular went home: `pleased` if they had what they asked for and leave their gift. */
+  | { type: 'regularLeft'; regular: Regular; pleased: boolean }
   /** Enough of a boat's parties got what it asked for. */
   | { type: 'promiseKept'; boat: string; coins: number }
   | { type: 'ferryLeft' }
@@ -613,6 +623,8 @@ export class Sim {
   research = new Research();
   /** Research belongs to the player's profile (Pass 4): don't load it from resort saves or earn it from reviews. */
   sharedResearch = false;
+  /** The guests you know by name: the player's own, shared by every resort (Pass 21). */
+  regulars: Regular[] = [];
   /** Monthly maintenance spend: more slows wear (Pass 4). */
   maintenance: MaintenanceLevel = 'normal';
   /** The day plan: which hub runs in which slot (repeats every day). */
@@ -1329,6 +1341,7 @@ export class Sim {
   private checkOut(g: Guest, room: Building): void {
     this.writeReview(g);
     if (this.hosting && g.byHand && g.satisfaction >= HEART_MOOD) this.emit({ type: 'heart', guestType: g.type, have: this.addHearts(g.type, 1) });
+    if (this.hosting) this.sayGoodbye(g);
     g.leaving = true;
     g.departing = true;
     g.roomId = null;
@@ -1438,9 +1451,9 @@ export class Sim {
       income.push({ buildingId: b.id, name: BUILDINGS[b.kind].name, amount: trips.reduce((s, t) => s + t.revenue, 0), detail: `${trips.length} session${trips.length === 1 ? '' : 's'} · ${people} guests` });
     }
 
-    if (t.thanks) income.push({ buildingId: null, name: 'Thank-yous from special boats', amount: t.thanks, detail: 'promises kept' });
+    if (t.thanks) income.push({ buildingId: null, name: 'Thank-yous', amount: t.thanks, detail: 'from boats and regulars' });
 
-    const reviews = this.reviews.filter((rv) => rv.day === this.day);
+    const reviews = this.reviews.filter((rv) => rv.day === this.day && !rv.echo);
     const report: NightReport = {
       day: this.day,
       income,
@@ -1559,6 +1572,8 @@ export class Sim {
     this.minutes = DAY_START;
     this.harbour.trips = this.harbour.booked.map((id) => ({ id, landed: false, kept: 0, paid: false }));
     this.harbour.booked = [];
+    this.harbour.guest = this.harbour.invited;
+    this.harbour.invited = undefined;
     this.ferry.cameToday = false;
     // Still in the harbour from last month: its stay counts from now, or it would never sail again.
     if (this.ferry.phase === 'docked') this.ferry.dockedAt = DAY_START;
@@ -1946,8 +1961,11 @@ export class Sim {
         : (Object.fromEntries(RATING_CATEGORIES.map((c) => [c, starsFor(scoreOf(sc, c))])) as Record<RatingCategory, number>);
     const stars = forceStars ?? starsFor(overallScore(g.type, sc));
     const { text, buildingId } = reviewText(stars, g.memories);
-    const review: Review = { id: this.nextReviewId++, day: this.day, guestType: g.type, stars, text, buildingId, cats };
+    const who = this.regularOf(g);
+    const review: Review = { id: this.nextReviewId++, day: this.day, guestType: g.type, stars, text, buildingId, cats, ...(who ? { by: who.name } : {}) };
     this.reviews.push(review);
+    // A travel writer has readers: the same review again, for the rating only.
+    if (who?.trait === 'writer') for (let i = 1; i < WRITER_REVIEWS; i++) this.reviews.push({ ...review, id: this.nextReviewId++, echo: true });
     // GDD: "Research Points come from guest reviews (each star = 1 point)".
     if (!this.sharedResearch) this.addResearch(stars);
     if (this.reviews.length > 500) this.reviews.splice(0, this.reviews.length - 500);
@@ -1976,6 +1994,18 @@ export class Sim {
     // Your favourites come early, on the first boats.
     let loyal = this.favourite ? LOYAL_PARTIES : 0;
     for (const run of f.runs) run.types = Array.from({ length: run.parties }, () => (loyal-- > 0 ? this.favourite! : this.pickGuestType()));
+    // Friends of a social butterfly, and the regular you invited, come on the first ferry.
+    const who = this.regulars.find((r) => r.id === this.harbour.guest);
+    const extra = [...(who ? [who.type] : []), ...(this.harbour.friends ?? [])];
+    this.harbour.friends = undefined;
+    this.harbour.guest = undefined;
+    if (extra.length) {
+      if (!f.runs.length) f.runs.push({ at: first, parties: 0, types: [] });
+      const run = f.runs[0];
+      run.types!.unshift(...extra);
+      run.parties += extra.length;
+      if (who) run.regular = who.id;
+    }
     this.harbour.trips.forEach((t, i) => {
       const def = boatDef(t.id);
       if (def && !t.landed) f.runs!.push({ at: BOAT_AT + i * 75, parties: boatParties(def), types: boatManifest(def), boat: t.id });
@@ -1998,6 +2028,7 @@ export class Sim {
           f.toUnload = Math.max(0, Math.min(run.parties, room));
           f.aboard = run.types;
           f.boat = run.boat;
+          f.regular = run.regular;
           this.emit({ type: 'ferryArriving' });
         }
         return;
@@ -2019,7 +2050,8 @@ export class Sim {
           if (f.unloadTimer <= 0) {
             f.unloadTimer = UNLOAD_INTERVAL;
             f.toUnload--;
-            this.spawnGuest(f.aboard?.shift(), f.boat);
+            this.spawnGuest(f.aboard?.shift(), f.boat, f.regular);
+            f.regular = undefined;
           }
           return;
         }
@@ -2045,7 +2077,7 @@ export class Sim {
     }
   }
 
-  private spawnGuest(type = this.pickGuestType(), boat?: string): void {
+  private spawnGuest(type = this.pickGuestType(), boat?: string, regular?: number): void {
     const def = GUEST_TYPES[type];
     const [lo, hi] = def.nights;
     const pool = [...def.wishPool];
@@ -2062,8 +2094,9 @@ export class Sim {
       tier: def.tier,
       wishes,
       // A greeting team at the pier keeps people patient a little longer (Pass 5).
-      patience: PATIENCE_SECONDS * (this.hasFrontDesk ? 1.5 : 1) * (def.impatient ? 0.5 : 1) * (this.greetingActive ? 1.3 : 1) * (boat ? BOAT_PATIENCE : 1),
+      patience: PATIENCE_SECONDS * (this.hasFrontDesk ? 1.5 : 1) * (def.impatient ? 0.5 : 1) * (this.greetingActive ? 1.3 : 1) * (boat || regular ? BOAT_PATIENCE : 1),
       ...(boat ? { boat } : {}),
+      ...(regular ? { regular } : {}),
       satisfaction: 50,
       roomScore: 50,
       needs: {
@@ -2509,6 +2542,7 @@ export class Sim {
     g.wp = 0;
     this.today.housed++;
     if (!auto && score >= HEART_MATCH) g.byHand = true;
+    if (g.regular) g.asked = !auto && this.suits(g, room);
     if (this.hosting) {
       this.settleIn(g, room);
       const t = this.season.tally;
@@ -2712,15 +2746,115 @@ export class Sim {
     if (!def) return { ok: false, reason: 'That boat isn’t on offer' };
     if (h.booked.includes(id)) return { ok: false, reason: 'Already booked' };
     if (h.booked.length >= this.berths) return { ok: false, reason: 'A bigger Welcome Center can greet more boats' };
-    if (!canPay(def.cost, h.hearts)) return { ok: false, reason: 'Not enough hearts' };
-    for (const [t, n] of Object.entries(def.cost)) h.hearts[t as GuestType]! -= n;
+    if (!this.canAfford(def)) return { ok: false, reason: 'Not enough hearts' };
+    if (h.pass && Object.keys(def.cost).length) h.pass = undefined;
+    else for (const [t, n] of Object.entries(def.cost)) h.hearts[t as GuestType]! -= n;
     h.booked.push(id);
     return { ok: true };
   }
 
+  /** Enough hearts for a boat, or a sea captain has paid for it. */
+  canAfford(def: BoatDef): boolean {
+    return !!this.harbour.pass || canPay(def.cost, this.harbour.hearts);
+  }
+
+  // ---------- regulars (Pass 21) ----------
+
+  regularOf(g: Guest): Regular | undefined {
+    return g.regular ? this.regulars.find((r) => r.id === g.regular) : undefined;
+  }
+
+  /** Does this room have what a regular always asks for? */
+  suits(g: Guest, room: Building): boolean {
+    const r = this.regularOf(g);
+    if (!r) return false;
+    const next = () => this.neighboursOf(room, g.id);
+    switch (r.trait) {
+      case 'writer':
+        return !next().some((o) => this.getOn(g.type, o.type) < 0);
+      case 'friends':
+        return next().some((o) => o.type === g.type);
+      case 'spender':
+        return this.roomTier(room) >= Math.min(4, GUEST_TYPES[g.type].tier + 1);
+      case 'captain':
+        return this.starsOf(room) >= 1;
+      case 'foodie':
+        return this.wishMet(room, 'buffet');
+    }
+  }
+
+  /** Staying here now, or already on the way. */
+  regularHere(id: number): boolean {
+    const f = this.ferry;
+    return this.harbour.guest === id || f.regular === id || !!f.runs?.some((r) => r.regular === id) || this.guests.some((g) => g.regular === id && !g.leaving && g.state !== 'gone');
+  }
+
+  /** The regular who wrote to ask for a room next month: one letter a season. */
+  get letter(): Regular | undefined {
+    const h = this.harbour;
+    const season = Math.floor(this.day / SEASON_MONTHS);
+    if (h.letterOn !== season && this.regulars.length) {
+      const free = this.regulars.filter((r) => !this.regularHere(r.id));
+      const rng = new Rng(h.dice ^ (season * 7919 + 13));
+      h.letterOn = season;
+      h.letter = free[Math.floor(rng.next() * free.length)]?.id;
+    }
+    return this.regulars.find((r) => r.id === h.letter && !this.regularHere(r.id));
+  }
+
+  inviteCost(id: number): number {
+    return this.letter?.id === id ? 0 : INVITE_XP;
+  }
+
+  /** Have a regular come next month, one at a time. Whoever wrote comes for nothing. */
+  invite(id: number): { ok: true } | { ok: false; reason: string } {
+    const h = this.harbour;
+    const r = this.regulars.find((x) => x.id === id);
+    if (!r) return { ok: false, reason: 'You don’t know them' };
+    if (h.invited) return { ok: false, reason: 'One regular a month' };
+    if (this.regularHere(id)) return { ok: false, reason: `${r.name} is here already` };
+    const cost = this.inviteCost(id);
+    if (this.research.points < cost) return { ok: false, reason: 'Not enough XP' };
+    this.research.points -= cost;
+    if (!cost) h.letter = undefined;
+    h.invited = id;
+    return { ok: true };
+  }
+
+  /** A party goes home: a regular leaves their gift, and a delighted stranger may become one. */
+  private sayGoodbye(g: Guest): void {
+    const r = this.regularOf(g);
+    if (r) {
+      const pleased = !!g.asked && g.satisfaction >= HEART_MOOD;
+      r.visits++;
+      if (pleased) {
+        r.pleased++;
+        const h = this.harbour;
+        if (r.trait === 'friends') h.friends = [...(h.friends ?? []), ...Array.from({ length: FRIENDS }, () => g.type)];
+        if (r.trait === 'captain') h.pass = true;
+        if (r.trait === 'foodie') this.addHearts(g.type, FOODIE_HEARTS);
+        if (r.trait === 'spender') {
+          this.world.earn(TIP);
+          this.today.thanks = (this.today.thanks ?? 0) + TIP;
+        }
+        this.season.tally.regulars = (this.season.tally.regulars ?? 0) + 1;
+        this.checkSeason();
+      }
+      this.emit({ type: 'regularLeft', regular: r, pleased });
+      return;
+    }
+    const season = Math.floor((this.day - 1) / SEASON_MONTHS);
+    if (g.regular || !g.byHand || g.satisfaction < REGULAR_MOOD || this.harbour.metOn === season || this.regulars.length >= REGULARS_MAX) return;
+    this.harbour.metOn = season;
+    const rng = new Rng((this.harbour.dice ^ (g.id * 2654435761)) | 0);
+    const regular = meetRegular(this.regulars, g.type, () => rng.next());
+    this.regulars.push(regular);
+    this.emit({ type: 'newRegular', regular });
+  }
+
   /** Who's on the way this month: the ferry's next trips and the special boats, soonest first. */
-  get onTheWay(): Array<{ at: number; types: GuestType[]; boat?: string }> {
-    return (this.ferry.runs ?? []).filter((r) => r.types).map((r) => ({ at: r.at, types: r.types!, ...(r.boat ? { boat: r.boat } : {}) }));
+  get onTheWay(): Array<{ at: number; types: GuestType[]; boat?: string; regular?: number }> {
+    return (this.ferry.runs ?? []).filter((r) => r.types).map((r) => ({ at: r.at, types: r.types!, ...(r.boat ? { boat: r.boat } : {}), ...(r.regular ? { regular: r.regular } : {}) }));
   }
 
   /** Best free room for a party, or null. */

@@ -16,7 +16,7 @@ export const SEASON_MONTHS = 3;
 /** Experience for the second star, on top of the goal's own. */
 export const MORE_XP = 5;
 
-export type GoalKind = 'boat' | 'hearts' | 'heartsOf' | 'great' | 'street' | 'patient' | 'open' | 'rating' | 'category';
+export type GoalKind = 'boat' | 'hearts' | 'heartsOf' | 'great' | 'street' | 'patient' | 'open' | 'rating' | 'category' | 'regular';
 
 export interface SeasonGoal {
   /** The same goal has the same id, so a missed one can come back. */
@@ -55,6 +55,8 @@ export interface SeasonTally {
   sold: Partial<Record<BuildingKind, number>>;
   profit: number;
   ratingFrom: number;
+  /** Regulars who had what they asked for (Pass 21). */
+  regulars?: number;
 }
 
 export interface PastSeason {
@@ -118,6 +120,8 @@ export function goalProgress(s: Season, sim: Sim): number {
       return t.street[g.guest!] ?? 0;
     case 'patient':
       return t.patient;
+    case 'regular':
+      return t.regulars ?? 0;
     case 'open':
       return t.sold[g.building!] ?? 0;
     case 'rating':
@@ -187,6 +191,7 @@ function peopleGoals(sim: Sim, beds: number): SeasonGoal[] {
   const great = Math.max(6, Math.min(50, Math.round(t.great * 1.1 + 1)));
   out.push({ id: 'great', kind: 'great', icon: '🔑', name: 'The perfect room', ask: `Give ${great} parties a great room yourself`, target: great, more: Math.round(great * 1.5), moreAsk: `Give ${Math.round(great * 1.5)} parties a great room`, xp: 10 });
   if (beds >= 4 && t.patient < 2) out.push({ id: 'patient', kind: 'patient', icon: '⏱️', name: 'No one left waiting', ask: 'Two months in which nobody gives up waiting', target: 2, more: 3, moreAsk: 'All three months', xp: 10 });
+  if (sim.regulars.length) out.push({ id: 'regular', kind: 'regular', icon: '💌', name: 'An old friend', ask: 'Invite a regular, and give them what they ask for', target: 1, more: 2, moreAsk: 'Please a second one', xp: 15 });
   for (const type of ['backpacker', 'couple', 'family', 'party', 'wellness', 'business'] as GuestType[]) {
     const many = PLURALS[type];
     const month = sim.expected(type);

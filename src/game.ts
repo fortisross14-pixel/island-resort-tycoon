@@ -20,6 +20,8 @@ import { guideHtml } from './ui/fitView';
 import { broughtHtml } from './ui/upgradeView';
 import { isUpgrade, tidyPicks, upgradeNode } from './sim/upgrades';
 import { boatCards, wayHtml, wishText } from './ui/boatView';
+import { askLine, inviteHtml, nameOfGuest } from './ui/regularView';
+import { TRAITS } from './sim/regulars';
 import { parseSave, type SaveFile } from './sim/save';
 import { CoinPops } from './render/coinPops';
 import { RoomBadges } from './render/roomBadges';
@@ -244,6 +246,7 @@ export class Game {
     this.profile = loadProfile(save?.sim?.research.done ?? []);
     this.sim.research = this.profile.research;
     this.sim.sharedResearch = true;
+    this.sim.regulars = this.profile.regulars;
     let simLoaded = false;
     if (save?.sim) {
       try {
@@ -358,6 +361,8 @@ export class Game {
       onResearch: (id) => this.research(id),
       onBring: (id) => this.bring(id),
       guestGuide: () => guideHtml(this.sim),
+      guestName: (g) => nameOfGuest(this.sim, g),
+      guestAsk: (g, room) => askLine(this.sim, g, room),
       upgrades: (picked, open) => broughtHtml(this.sim, picked, open),
     });
     this.hud.onBusinessView = () => this.refreshBusiness();
@@ -422,7 +427,9 @@ export class Game {
     });
     this.sim.pauseAtNight = true;
     this.report = new NightReportView(hudRoot, {
-      onStartDay: (boats) => this.startDay(boats),
+      onStartDay: (boats, regular) => this.startDay(boats, regular),
+      regulars: (chosen) => inviteHtml(this.sim, chosen),
+      regularName: (id) => this.sim.regulars.find((r) => r.id === id)?.name ?? '',
       boats: (chosen) => boatCards(this.sim, chosen),
       berths: () => this.sim.berths,
       offers: () => this.sim.boatOffers.map((b) => b.id),
@@ -825,6 +832,19 @@ export class Game {
       case 'heart':
         this.sfx.play('coin');
         return this.hud.toast(`♥ ${GUEST_TYPES[e.guestType].name} went home happy: you have ${e.have}`, 'good');
+      case 'newRegular': {
+        const r = e.regular;
+        this.saveProfile();
+        this.sfx.play('fanfare');
+        return this.hud.celebrate(`💌 ${r.name} loved it here!`, `A new regular: ${TRAITS[r.trait].name.toLowerCase()}. Invite them any time`, true);
+      }
+      case 'regularLeft': {
+        const r = e.regular;
+        this.saveProfile();
+        if (!e.pleased) return this.hud.toast(`${r.name} went home without what they asked for: ${TRAITS[r.trait].ask}`);
+        this.sfx.play('chime');
+        return this.hud.celebrate(`${TRAITS[r.trait].icon} ${r.name} had a great stay`, `Their thanks: ${TRAITS[r.trait].gift}`, false);
+      }
       case 'seasonGoal': {
         this.profile.awardSeason(e.xp);
         this.saveProfile();
@@ -983,8 +1003,11 @@ export class Game {
     this.save();
   }
 
-  private startDay(boats: string[] = []): void {
-    for (const id of boats) this.sim.bookBoat(id);
+  private startDay(boats: string[] = [], regular: number | null = null): void {
+    // A sea captain's gift goes to the boat that costs most.
+    const cost = (id: string) => Object.values(boatDef(id)?.cost ?? {}).reduce((a, b) => a + b, 0);
+    for (const id of [...boats].sort((a, b) => cost(b) - cost(a))) this.sim.bookBoat(id);
+    if (regular !== null && this.sim.invite(regular).ok) this.saveProfile();
     this.report.hide();
     this.sim.startDay();
     if (this.speed === 0 && !this.eventCard.open) this.setSpeed(1);
@@ -1066,12 +1089,19 @@ export class Game {
       if (!this.sim.hasVacancy(room)) marks.push({ id: b.id, tone: 'info', label: 'Full', floors: b.floors });
       else {
         const { score } = this.sim.match(g, room);
-        marks.push({ id: b.id, tone: this.markTone(score), label: `${VERDICTS[verdictOf(score)].icon} ${score}`, floors: b.floors });
+        marks.push({ id: b.id, tone: this.markTone(score), label: `${VERDICTS[verdictOf(score)].icon} ${score}${this.wishMark(g, room)}`, floors: b.floors });
       }
     }
     this.view.showRoomMarks(marks);
     if (at === undefined) this.showOffer();
     this.markedRoom = target?.id ?? null;
+  }
+
+  /** A room with what a boat or a regular asked for carries their sign, so you see where to look. */
+  private wishMark(g: Guest, room: Building): string {
+    const r = this.sim.regularOf(g);
+    if (r && this.sim.suits(g, room)) return ` ${TRAITS[r.trait].icon}✓`;
+    return !r && this.sim.pleases(g, room) ? ` ${boatDef(g.boat)!.icon}✓` : '';
   }
 
   /** The room whose neighbours are showing how they'd feel. */
@@ -1118,7 +1148,7 @@ export class Game {
     const all = this.offers();
     this.offerAt = Math.max(0, Math.min(this.offerAt, all.length - 1));
     const o = all[this.offerAt];
-    this.hud.setOffer(waiting ? g : null, o ? { name: this.world.nameOf(o.room), tier: this.sim.roomTier(o.room), match: o.match, at: this.offerAt, of: all.length } : null);
+    this.hud.setOffer(waiting ? g : null, o ? { room: o.room, name: this.world.nameOf(o.room), tier: this.sim.roomTier(o.room), match: o.match, at: this.offerAt, of: all.length } : null);
     this.view.focusRoomMark(o ? (o.room.parentId ?? o.room.id) : null);
   }
 
@@ -1193,7 +1223,7 @@ export class Game {
     const m = this.sim.match(g, room);
     // The verdict by the finger, the reasons out of the way at the top: the neighbours' faces stay in view.
     const v = VERDICTS[verdictOf(m.score)];
-    this.hud.showChip(`${v.icon} ${v.name} ${m.score}`, this.markTone(m.score), e.clientX, e.clientY, this.matchText(m).split(': ').slice(1).join(': '));
+    this.hud.showChip(`${v.icon} ${v.name} ${m.score}`, this.markTone(m.score), e.clientX, e.clientY, [askLine(this.sim, g, room), this.matchText(m).split(': ').slice(1).join(': ')].filter(Boolean).join(' · '));
   }
 
   private matchText(m: Match): string {

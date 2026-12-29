@@ -90,6 +90,17 @@ export interface Harbour {
   offers: string[];
   offersFor: number;
   dice: number;
+  /** Regulars (Pass 21): the one coming this month, and the one invited for the next. */
+  guest?: number;
+  invited?: number;
+  /** Who wrote to ask for a room, and the season they wrote in. */
+  letter?: number;
+  letterOn?: number;
+  /** The season you last met someone new. */
+  metOn?: number;
+  /** Gifts from regulars: friends on their way, and a boat for no hearts. */
+  friends?: GuestType[];
+  pass?: boolean;
 }
 
 /** A resort from before the boats keeps the ferry it has: nobody loses guests to an update. */

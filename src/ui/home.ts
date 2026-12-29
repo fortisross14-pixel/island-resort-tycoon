@@ -4,6 +4,7 @@ import { NODES, type Branch } from '../sim/research';
 import { UPGRADES, UPGRADE_SLOTS, upgradeNode } from '../sim/upgrades';
 import { isStarter } from '../sim/designs';
 import { pickHtml, placesText } from './upgradeView';
+import { albumHtml } from './regularView';
 import { tabsHtml, treeHtml } from './researchTree';
 import { ARCHIPELAGOS, archipelagoOf, pointsToOpen } from '../sim/archipelago';
 import { BUILDINGS } from '../sim/buildings';
@@ -11,6 +12,8 @@ import { MEDALS, MEDAL_NAMES, SCENARIOS, TWISTS } from '../sim/scenario';
 import { duration } from '../sim/calendar';
 import type { NewGameChoice } from './goals';
 import { INSTALL_STEPS, installWay, onInstallChange, promptInstall } from './install';
+
+type HomeView = 'islands' | 'research' | 'regulars';
 
 const MEDAL_ICON = { bronze: '🥉', silver: '🥈', gold: '🥇' } as const;
 
@@ -99,7 +102,7 @@ export class HomeScreen {
   private el: HTMLElement;
   /** The mission sheet lives beside the home screen: its blur would trap a fixed overlay. */
   private sheet: HTMLElement;
-  private view: 'islands' | 'research' = 'islands';
+  private view: HomeView = 'islands';
   private island = ISLANDS[0].id;
   private canContinue = false;
   private maps = new Map<string, string>();
@@ -150,7 +153,7 @@ export class HomeScreen {
       if (up) return this.togglePick(up);
       const v = t.closest<HTMLElement>('[data-view]');
       if (v) {
-        this.view = v.dataset.view as 'islands' | 'research';
+        this.view = v.dataset.view as HomeView;
         return this.render();
       }
       const isl = t.closest<HTMLElement>('[data-island]');
@@ -209,7 +212,7 @@ export class HomeScreen {
   }
 
   /** Same shape as the old New Game dialog: `canContinue` offers a way back to the resort. */
-  show(canContinue: boolean, guide = false, view: 'islands' | 'research' = 'islands'): void {
+  show(canContinue: boolean, guide = false, view: HomeView = 'islands'): void {
     this.canContinue = canContinue;
     this.view = view;
     this.guide = guide;
@@ -247,14 +250,15 @@ export class HomeScreen {
     const cur = this.canContinue ? this.current() : null;
     const head = `<header class="home-head">
         <div><small>Island Resort Tycoon</small><h1>The Archipelago</h1></div>
-        <div class="head-right">${installWay() === 'installed' ? '' : '<button class="install" data-install aria-label="Install the game" title="Install the game">⤓<span> Install</span></button>'}<div class="xp" title="Experience: spend it on research">⭐ <b>${p.xp}</b> XP</div></div>
+        <div class="head-right">${installWay() === 'installed' ? '' : '<button class="install" data-install aria-label="Install the game" title="Install the game">⤓<span> Install</span></button>'}<div class="xp" title="Experience: spend it on research, or to invite regulars">⭐ <b>${p.xp}</b> XP</div></div>
       </header>
       <nav class="home-tabs" role="tablist">
         <button role="tab" data-view="islands" class="${this.view === 'islands' ? 'on' : ''}">Islands</button>
         <button role="tab" data-view="research" class="${this.view === 'research' ? 'on' : ''}">Research</button>
+        <button role="tab" data-view="regulars" class="${this.view === 'regulars' ? 'on' : ''}">Regulars${p.regulars.length ? ` · ${p.regulars.length}` : ''}</button>
       </nav>
       ${cur ? `<button class="continue" data-continue>▸ Continue <b>${cur.name}</b> <span>${cur.when}</span></button>` : ''}`;
-    this.el.innerHTML = `<div class="home-inner">${head}${this.view === 'islands' ? this.islandsHtml() : this.researchHtml()}</div>`;
+    this.el.innerHTML = `<div class="home-inner">${head}${this.view === 'islands' ? this.islandsHtml() : this.view === 'research' ? this.researchHtml() : albumHtml(this.profile.regulars)}</div>`;
     this.sheet.innerHTML = this.sheetHtml();
   }
 

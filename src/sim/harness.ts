@@ -105,7 +105,7 @@ export class Bot {
       // With the season's goal in mind, a room that helps it is worth more.
       const together = boatDef(g.boat)?.wish?.kind === 'together';
       const corner = goal?.kind === 'street' && goal.guest === g.type;
-      if (!goal || (!g.boat && !corner)) {
+      if (!g.regular && (!goal || (!g.boat && !corner))) {
         const best = this.sim.bestRoom(g);
         if (best) this.sim.checkIn(g.id, best.room.id);
         continue;
@@ -114,7 +114,7 @@ export class Bot {
       for (const room of this.w.buildings) {
         if (!this.sim.isRoom(room) || !this.sim.hasVacancy(room)) continue;
         const near = corner || together ? this.sim.neighboursOf(room).filter((o) => (corner ? o.type === g.type : o.boat === g.boat)).length : 0;
-        const v = this.sim.match(g, room).score + (this.sim.pleases(g, room) ? 40 : 0) + near * 8;
+        const v = this.sim.match(g, room).score + (this.sim.pleases(g, room) || this.sim.suits(g, room) ? 40 : 0) + near * 8;
         if (!top || v > top.v) top = { id: room.id, v };
       }
       if (top) this.sim.checkIn(g.id, top.id);
@@ -138,6 +138,13 @@ export class Bot {
     const g = offers[(sim.season.number + this.goals.length) % Math.max(1, offers.length)];
     if (sim.season.goal) this.goals.push(`${sim.season.goal.id} ${sim.season.stars} ${goalProgress(sim.season, sim)}/${sim.season.goal.target}`);
     if (g) sim.chooseGoal(g.id);
+  }
+
+  /** A regular who wrote, or one there's spare experience for. */
+  inviteRegular(): void {
+    const sim = this.sim;
+    const r = sim.letter ?? sim.regulars.find((x) => !sim.regularHere(x.id));
+    if (r) sim.invite(r.id);
   }
 
   /** Book the season's boat if it can, or else the biggest it has hearts and beds for. */
@@ -164,6 +171,7 @@ export class Bot {
     if (sim.offer) sim.acceptOffer();
     if (sim.hosting) {
       this.chooseGoal();
+      this.inviteRegular();
       const open = sim.season.goal?.building;
       this.prepare(open);
       const w = boatDef(sim.season.goal?.boat)?.wish;

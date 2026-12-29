@@ -1,5 +1,6 @@
 import { NODES, Research, type NodeStatus, type ResearchNode } from './research';
 import type { RoomDesign } from './designs';
+import type { Regular } from './regulars';
 import { suggestPicks } from './upgrades';
 import { MEDALS, MEDAL_POINTS, SCENARIOS, type MedalTier, type ScenarioDef } from './scenario';
 import { ARCHIPELAGOS, archipelagoOf, pointsToOpen } from './archipelago';
@@ -34,6 +35,8 @@ export interface ProfileData {
   designs?: RoomDesign[];
   /** The upgrades you brought last time. */
   brought?: string[];
+  /** Guests you know by name (Pass 21). */
+  regulars?: Regular[];
 }
 
 export function emptyProfile(): ProfileData {
@@ -50,6 +53,8 @@ export class Profile {
   finished: Record<string, number> = {};
   designs: RoomDesign[] = [];
   brought: string[] = [];
+  /** Shared with the resort being played, like the research. */
+  regulars: Regular[] = [];
 
   constructor(data: ProfileData = emptyProfile()) {
     this.load(data);
@@ -66,6 +71,7 @@ export class Profile {
     this.finished = { ...d.finished };
     this.designs = structuredClone(d.designs ?? []);
     this.brought = [...(d.brought ?? [])];
+    this.regulars = structuredClone(d.regulars ?? []);
     // Gifts came with Pass 10: medals won before then count too.
     for (const s of SCENARIOS) if (s.gift && this.medals[s.id]?.length) this.research.done.add(s.gift);
   }
@@ -80,6 +86,7 @@ export class Profile {
       finished: { ...this.finished },
       designs: structuredClone(this.designs),
       brought: [...this.brought],
+      regulars: structuredClone(this.regulars),
     };
   }
 

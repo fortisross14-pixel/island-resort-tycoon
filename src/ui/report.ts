@@ -7,7 +7,10 @@ import { GUEST_TYPES, type GuestType, type NightLine, type NightReport } from '.
 
 export interface ReportHandlers {
   /** The next month begins, with these special boats booked (Pass 18). */
-  onStartDay(boats: string[]): void;
+  onStartDay(boats: string[], regular: number | null): void;
+  /** The regulars to invite, as cards, and what to call one (Pass 21). */
+  regulars(chosen: number | null): string;
+  regularName(id: number): string;
   /** The boats to choose from, as cards; and how many may come. */
   boats(chosen: string[]): string;
   berths(): number;
@@ -47,6 +50,7 @@ export class NightReportView {
   private report: NightReport | null = null;
   /** The boats picked for next month; the free one until you say otherwise. */
   private chosen: string[] = [];
+  private guest: number | null = null;
   /** Next month's weather, one short line (Pass 9). */
   forecast = '';
 
@@ -69,6 +73,8 @@ export class NightReportView {
       if (t.closest('[data-start]')) return this.confirm();
       const boat = t.closest<HTMLElement>('[data-boat]');
       if (boat) return this.pickBoat(boat.dataset.boat!);
+      const reg = t.closest<HTMLElement>('[data-regular]');
+      if (reg) return this.pickRegular(Number(reg.dataset.regular));
       if (t.closest('[data-accept]')) return this.h.onOffer(true);
       if (t.closest('[data-decline]')) return this.h.onOffer(false);
       const rv = t.closest<HTMLElement>('[data-review]');
@@ -88,7 +94,7 @@ export class NightReportView {
 
   /** Start the next month with the boats chosen (the button, or Enter). */
   confirm(): void {
-    this.h.onStartDay(this.chosen);
+    this.h.onStartDay(this.chosen, this.guest);
   }
 
   /** Tap to choose, tap again to leave it. With one berth, another choice takes its place. */
@@ -99,16 +105,29 @@ export class NightReportView {
     this.el.querySelector<HTMLElement>(`[data-boat="${id}"]`)?.focus({ preventScroll: true });
   }
 
+  /** One regular a month; tap again to leave them. */
+  private pickRegular(id: number): void {
+    this.guest = this.guest === id ? null : id;
+    const row = this.el.querySelector<HTMLElement>('.rgs');
+    const at = row?.scrollLeft ?? 0;
+    this.showBoats();
+    const now = this.el.querySelector<HTMLElement>('.rgs');
+    if (now) now.scrollLeft = at;
+    this.el.querySelector<HTMLElement>(`[data-regular="${id}"]`)?.focus({ preventScroll: true });
+  }
+
   private showBoats(): void {
     if (!this.report) return;
+    this.el.querySelector('[data-regulars]')!.innerHTML = this.h.regulars(this.guest);
     this.el.querySelector('[data-boats]')!.innerHTML = this.h.boats(this.chosen);
-    const names = this.chosen.map((id) => boatDef(id)?.name).filter(Boolean).join(' and ');
-    this.el.querySelector('[data-start]')!.innerHTML = `Start ${monthName(this.report.day + 1)} ▸<small>${names ? `with the ${names}` : 'without a special boat'}</small>`;
+    const names = [...this.chosen.map((id) => boatDef(id)).filter(Boolean).map((b) => `the ${b!.name}`), ...(this.guest ? [this.h.regularName(this.guest)] : [])].join(' and ');
+    this.el.querySelector('[data-start]')!.innerHTML = `Start ${monthName(this.report.day + 1)} ▸<small>${names ? `with ${names}` : 'without a special boat'}</small>`;
   }
 
   show(r: NightReport): void {
     this.report = r;
     this.chosen = this.h.offers().slice(0, 1);
+    this.guest = null;
     const delta = r.ratingAfter - r.ratingBefore;
     const trend = Math.abs(delta) < 0.05 ? 'steady' : delta > 0 ? `up ${delta.toFixed(1)}` : `down ${Math.abs(delta).toFixed(1)}`;
     const s = r.stats;
@@ -116,7 +135,7 @@ export class NightReportView {
       ? r.reviews
           .map(
             (rv) =>
-              `<li${rv.buildingId !== null ? ` data-review="${rv.id}" class="link" title="Show on the map"` : ''}><span class="stars">${starsText(rv.stars)}</span><span>“${rv.text}”</span><small>${GUEST_TYPES[rv.guestType as GuestType]?.name ?? rv.guestType}</small></li>`,
+              `<li${rv.buildingId !== null ? ` data-review="${rv.id}" class="link" title="Show on the map"` : ''}><span class="stars">${starsText(rv.stars)}</span><span>“${rv.text}”</span><small>${rv.by ? `${rv.by}, your regular` : (GUEST_TYPES[rv.guestType as GuestType]?.name ?? rv.guestType)}</small></li>`,
           )
           .join('')
       : '<li class="muted">No one checked out this month.</li>';
@@ -129,6 +148,7 @@ export class NightReportView {
         </header>
         ${this.h.goal()}
         <div class="boats" data-boats></div>
+        <div class="boats" data-regulars></div>
         <div class="cols">
           <div>
             <h3>Income</h3>
