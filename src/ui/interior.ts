@@ -46,6 +46,7 @@ import { pickFit } from './fitView';
 import { NODES } from '../sim/research';
 import { PRICE_STEPS, type PriceStep } from '../sim/needs';
 import { InteriorScene } from '../render/interiorScene';
+import { LOOK_BUTTONS, Twist, onLook, ownStrokes } from './lookButtons';
 
 type Done = { ok: true; cost: number } | { ok: false; reason: string };
 
@@ -127,7 +128,7 @@ export class InteriorEditor {
   private undoStack: Array<{ int: Interior; cost: number }> = [];
   /** Placed with a finger, waiting for Build. */
   private wait: { from: { x: number; y: number }; to: { x: number; y: number }; dragged: boolean } | null = null;
-  private down: { x: number; y: number; cx: number; cy: number; moved: boolean; pan: boolean } | null = null;
+  private down: { x: number; y: number; cx: number; cy: number; moved: boolean; pan: boolean; orbit?: boolean } | null = null;
   private touches = new Map<number, { x: number; y: number }>();
   private pinch = 0;
   private lastFocus: Element | null = null;
@@ -153,7 +154,7 @@ export class InteriorEditor {
         <canvas data-canvas></canvas>
         <div class="int-labels" data-labels aria-hidden="true"></div>
         <nav class="int-floors" data-floors></nav>
-        <div class="int-zoom"><button data-zoom="1.35" aria-label="Zoom in">+</button><button data-zoom="0.74" aria-label="Zoom out">−</button></div>
+        ${LOOK_BUTTONS}
         <div class="int-yes" data-yes hidden><button data-turnit>⟳ Turn</button><button data-no>✕ Cancel</button><button class="go" data-build></button></div>
         <p class="int-msg" data-msg role="status"></p>
       </div>
@@ -175,6 +176,7 @@ export class InteriorEditor {
       this.scene?.setGhost(null);
     });
     canvas.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && !this.down && this.scene?.setGhost(null));
+    ownStrokes(canvas);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -255,6 +257,7 @@ export class InteriorEditor {
       this.turn();
       return this.showWait();
     }
+    if (onLook(t, this.scene)) return;
     // Anything else you tap, Cancel too, drops what was waiting; the plan itself moves it.
     if (this.wait && !t.closest('canvas')) {
       this.wait = null;
@@ -273,7 +276,6 @@ export class InteriorEditor {
       return;
     }
     if ('undo' in d) return this.undo();
-    if (d.zoom) return this.scene?.zoomBy(Number(d.zoom));
     if (d.floor) {
       this.floor = Number(d.floor);
       this.pickedCell = null;
@@ -347,8 +349,20 @@ export class InteriorEditor {
     return this.pickedCell === null ? null : (roomAt(this.rooms, this.floor, this.pickedCell) ?? null);
   }
 
+  /** What a finger points at, in tiles. Seen at an angle, walls and furniture stand in front of the floor behind them. */
+  private spot(e: PointerEvent): { x: number; y: number } | null {
+    const s = this.scene;
+    if (!s) return null;
+    const t = this.tool.t;
+    if (t === 'take' || (t === 'look' && !this.down?.moved)) {
+      const it = this.view!.interior.floors[this.floor].items[s.itemUnder(e.clientX, e.clientY)];
+      if (it) return { x: it.x + 0.5, y: it.y + 0.5 };
+    }
+    return s.pointAt(e.clientX, e.clientY, t === 'door' || t === 'unwall' ? 0.21 : 0);
+  }
+
   private onDown(e: PointerEvent, canvas: HTMLCanvasElement): void {
-    const p = this.scene?.pointAt(e.clientX, e.clientY);
+    const p = this.spot(e);
     if (!p) return;
     canvas.setPointerCapture(e.pointerId);
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -356,9 +370,10 @@ export class InteriorEditor {
       // Two fingers look around: forget the stroke the first one began.
       this.down = null;
       this.pinch = this.spread();
+      this.twist.start(this.slant());
       return this.showWait();
     }
-    this.down = { ...p, cx: e.clientX, cy: e.clientY, moved: false, pan: e.button !== 0 || this.tool.t === 'look' };
+    this.down = { ...p, cx: e.clientX, cy: e.clientY, moved: false, pan: e.button !== 0 || this.tool.t === 'look', orbit: e.button === 2 };
     if (!this.down.pan) this.preview(p);
   }
 
@@ -396,6 +411,13 @@ export class InteriorEditor {
     b.textContent = `✓ Build${next && !why ? ` · ${coins(cost)}` : ''}`;
   }
 
+  private twist = new Twist();
+
+  private slant(): number {
+    const [a, b] = [...this.touches.values()];
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  }
+
   private spread(): number {
     const [a, b] = [...this.touches.values()];
     return Math.hypot(a.x - b.x, a.y - b.y);
@@ -409,15 +431,18 @@ export class InteriorEditor {
       this.scene?.panBy((e.clientX - was.x) / 2, (e.clientY - was.y) / 2);
       if (this.pinch) this.scene?.zoomBy(s / this.pinch);
       this.pinch = s;
+      const a = this.slant();
+      this.scene?.orbit(this.twist.by(a), 0);
       return;
     }
     const d = this.down;
     if (d && Math.hypot(e.clientX - d.cx, e.clientY - d.cy) > (e.pointerType === 'mouse' ? 8 : 14)) d.moved = true;
     if (d?.pan) {
-      if (d.moved && was) this.scene?.panBy(e.clientX - was.x, e.clientY - was.y);
+      if (d.moved && was && d.orbit) this.scene?.orbit((was.x - e.clientX) * 0.008, (e.clientY - was.y) * 0.006);
+      else if (d.moved && was) this.scene?.panBy(e.clientX - was.x, e.clientY - was.y);
       return;
     }
-    const p = this.scene?.pointAt(e.clientX, e.clientY);
+    const p = this.spot(e);
     if (p) this.preview(p);
   }
 
@@ -427,7 +452,7 @@ export class InteriorEditor {
     this.down = null;
     if (!d) return;
     this.scene?.setGhost(null);
-    const p = this.scene?.pointAt(e.clientX, e.clientY);
+    const p = this.spot(e);
     if (!p || (d.pan && d.moved) || e.button !== 0) return this.showWait();
     if (e.pointerType !== 'mouse' && (this.tool.t === 'design' || this.tool.t === 'room')) {
       this.wait = { from: d, to: p, dragged: d.moved };
@@ -809,7 +834,9 @@ export class InteriorEditor {
       const r = roomAt(this.rooms, this.floor, Number(el.dataset.l));
       if (!r) continue;
       const xs = r.cells.map((i) => i % v.w);
-      const p = s.screenOf((Math.min(...xs) + Math.max(...xs) + 1) / 2, Math.floor(r.cells[0] / v.w) + 0.02);
+      // From above it sits on the back wall; from the side it floats over the middle of the room.
+      const mid = r.cells[Math.floor(r.cells.length / 2)];
+      const p = s.plan ? s.screenOf((Math.min(...xs) + Math.max(...xs) + 1) / 2, Math.floor(r.cells[0] / v.w) + 0.02) : s.screenOf((mid % v.w) + 0.5, Math.floor(mid / v.w) + 0.5, 0.75);
       const wide = (Math.max(...xs) - Math.min(...xs) + 1) * s.tilePx;
       el.style.maxWidth = `${Math.max(34, wide)}px`;
       el.classList.toggle('tiny', wide < 90);

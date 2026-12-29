@@ -5,6 +5,7 @@ import { NODES } from '../sim/research';
 import { InteriorScene } from '../render/interiorScene';
 import { classStars, className } from './fitView';
 import { ITEM_ICON } from './interior';
+import { LOOK_BUTTONS, Twist, onLook, ownStrokes } from './lookButtons';
 
 type Done = { ok: true; message: string; id?: number } | { ok: false; reason: string };
 
@@ -47,7 +48,11 @@ export class RoomDesigner {
   /** The piece picked in the room. */
   private pick: number | null = null;
   private undoStack: DesignDraft[] = [];
-  private drag: { from: number; moved: boolean; x: number; y: number } | null = null;
+  /** `look`: started on nothing, so it turns the room. `dx`, `dy`: from the finger to the middle of the piece. */
+  private drag: { from: number; moved: boolean; x: number; y: number; look: boolean; dx: number; dy: number } | null = null;
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch = 0;
+  private twist = new Twist();
   /** Waiting for "Save" or "Don't save" before going on. */
   private then: (() => void) | null = null;
   private lastFocus: Element | null = null;
@@ -72,6 +77,7 @@ export class RoomDesigner {
       </aside>
       <div class="int-stage">
         <canvas data-canvas></canvas>
+        ${LOOK_BUTTONS}
         <div class="des-piece" data-piece hidden></div>
         <p class="int-msg" data-msg role="status"></p>
         <div class="des-ask" data-ask hidden><b>Save your changes first?</b><button data-asksave>Save</button><button data-askdrop>Don’t save</button><button data-askback>Go back</button></div>
@@ -88,15 +94,34 @@ export class RoomDesigner {
     window.addEventListener('keydown', (e) => this.onKey(e), true);
     const canvas = this.q<HTMLCanvasElement>('[data-canvas]');
     canvas.addEventListener('pointerdown', (e) => {
-      const c = this.cellAt(e);
-      if (!c || e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
-      const i = this.draft.items.findIndex((it) => it.x === c.x && it.y === c.y);
-      this.drag = { from: i, moved: false, x: e.clientX, y: e.clientY };
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.touches.size === 2) {
+        // Two fingers look around.
+        const [a, b] = [...this.touches.values()];
+        this.drag = null;
+        this.pinch = Math.hypot(a.x - b.x, a.y - b.y);
+        this.twist.start(Math.atan2(b.y - a.y, b.x - a.x));
+        return this.scene?.setGhost(null);
+      }
+      // A piece can be picked up by any part of it you see, not just its tile.
+      // While adding one, the tile counts: a tall piece mustn't block the free tile behind it.
+      const c = this.tool ? this.cellAt(e) : null;
+      const i = e.button !== 0 ? -1 : this.tool ? this.draft.items.findIndex((k) => k.x === c?.x && k.y === c?.y) : this.scene!.itemUnder(e.clientX, e.clientY);
+      const p = this.scene!.pointAt(e.clientX, e.clientY);
+      const it = this.draft.items[i];
+      this.drag = { from: i, moved: false, x: e.clientX, y: e.clientY, look: i < 0 && (!this.tool || e.button !== 0), dx: it && p ? it.x + 0.5 - p.x : 0, dy: it && p ? it.y + 0.5 - p.y : 0 };
     });
     canvas.addEventListener('pointermove', (e) => this.onMove(e));
     canvas.addEventListener('pointerup', (e) => this.onUp(e));
-    canvas.addEventListener('pointercancel', () => {
+    ownStrokes(canvas);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.scene?.zoomBy(e.deltaY < 0 ? 1.12 : 0.9);
+    }, { passive: false });
+    canvas.addEventListener('pointercancel', (e) => {
+      this.touches.delete(e.pointerId);
       this.drag = null;
       this.scene?.setGhost(null);
     });
@@ -122,7 +147,7 @@ export class RoomDesigner {
     this.lastFocus = document.activeElement;
     this.el.hidden = false;
     if (!this.scene) {
-      this.scene = new InteriorScene(this.q<HTMLCanvasElement>('[data-canvas]'));
+      this.scene = new InteriorScene(this.q<HTMLCanvasElement>('[data-canvas]'), 1.05);
       this.scene.onDraw = () => this.placePiece();
     }
     this.tab = id === undefined ? 'designs' : 'items';
@@ -200,6 +225,7 @@ export class RoomDesigner {
   private onClick(t: HTMLElement): void {
     const b = t.closest<HTMLElement>('button');
     if (!b) return;
+    if (onLook(t, this.scene)) return;
     const d = b.dataset;
     if ('close' in d) return this.leave(() => this.close());
     if ('undo' in d) return this.undo();
@@ -276,7 +302,8 @@ export class RoomDesigner {
   private cellAt(e: PointerEvent): { x: number; y: number } | null {
     const p = this.scene?.pointAt(e.clientX, e.clientY);
     if (!p) return null;
-    const [x, y] = [Math.floor(p.x), Math.floor(p.y)];
+    const d = this.drag?.moved ? this.drag : null;
+    const [x, y] = [Math.floor(p.x + (d?.dx ?? 0)), Math.floor(p.y + (d?.dy ?? 0))];
     return x >= 0 && y >= 0 && x < this.draft.w && y < this.draft.h ? { x, y } : null;
   }
 
@@ -291,8 +318,22 @@ export class RoomDesigner {
   }
 
   private onMove(e: PointerEvent): void {
+    const was = this.touches.get(e.pointerId);
+    if (was) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (was && this.touches.size === 2) {
+      const [a, b] = [...this.touches.values()];
+      const s = Math.hypot(a.x - b.x, a.y - b.y);
+      this.scene?.panBy((e.clientX - was.x) / 2, (e.clientY - was.y) / 2);
+      if (this.pinch) this.scene?.zoomBy(s / this.pinch);
+      this.pinch = s;
+      return this.scene?.orbit(this.twist.by(Math.atan2(b.y - a.y, b.x - a.x)), 0);
+    }
     const d = this.drag;
-    if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true;
+    if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > (e.pointerType === 'mouse' ? 8 : 14)) d.moved = true;
+    if (d?.look) {
+      if (d.moved && was) this.scene?.orbit((was.x - e.clientX) * 0.008, (e.clientY - was.y) * 0.006);
+      return;
+    }
     const c = this.cellAt(e);
     const kind = d?.moved && d.from >= 0 ? this.draft.items[d.from].kind : this.tool;
     if (!c || !kind) return this.scene?.setGhost(null);
@@ -300,11 +341,18 @@ export class RoomDesigner {
   }
 
   private onUp(e: PointerEvent): void {
+    this.touches.delete(e.pointerId);
     const d = this.drag;
+    const c = this.cellAt(e);
     this.drag = null;
     this.scene?.setGhost(null);
-    const c = this.cellAt(e);
-    if (!d || !c) return;
+    if (!d || (d.look && d.moved)) return;
+    if (d.from >= 0 && !d.moved) {
+      this.pick = this.pick === d.from ? null : d.from;
+      this.tool = null;
+      return this.render();
+    }
+    if (!c) return;
     if (d.moved && d.from >= 0) {
       const why = this.problem(c.x, c.y, d.from);
       if (why) return this.say(why, true);
@@ -382,7 +430,7 @@ export class RoomDesigner {
 
   private say(text: string, bad = false): void {
     const m = this.q('[data-msg]');
-    m.textContent = text || (this.tool ? `Tap a tile for the ${ITEMS[this.tool].name}` : this.pick !== null ? '' : 'Pick furniture, tap a tile. Drag to move');
+    m.textContent = text || (this.tool ? `Tap a tile for the ${ITEMS[this.tool].name}` : this.pick !== null ? '' : 'Tap a piece, then a tile · drag to look around');
     m.classList.toggle('bad', bad && !!text);
   }
 
@@ -422,7 +470,7 @@ export class RoomDesigner {
   private placePiece(): void {
     const it = this.pick === null ? undefined : this.draft.items[this.pick];
     if (!it || !this.scene) return;
-    const p = this.scene.screenOf(it.x + 0.5, it.y);
+    const p = this.scene.screenOf(it.x + 0.5, it.y + 0.5, 0.7);
     const el = this.q('[data-piece]');
     const half = el.offsetWidth / 2 + 8;
     const max = this.q('.int-stage').clientWidth;

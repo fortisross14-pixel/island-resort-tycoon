@@ -42,6 +42,7 @@ import { Coach, type CoachState } from './ui/coach';
 import type { HighlightTone, RoomMark } from './render/worldView';
 import { InteriorEditor } from './ui/interior';
 import { RoomDesigner, type DesignerView } from './ui/designer';
+import { ownStrokes } from './ui/lookButtons';
 import { MapFlags, type MapFlag } from './render/mapFlags';
 import { LODGES, designClass, designComfort, designCost, lodgeOf } from './sim/designs';
 import { VERDICTS, fitHtml } from './ui/fitView';
@@ -2061,6 +2062,7 @@ export class Game {
     });
     window.addEventListener('pointercancel', () => (this.trayDrag = null));
 
+    ownStrokes(canvas);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => this.onDown(e, canvas));
     canvas.addEventListener('pointermove', (e) => this.onMove(e));

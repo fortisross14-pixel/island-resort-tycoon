@@ -22,14 +22,14 @@ npm run build      # type-check and build to dist/
 
 | Action | Touch | Mouse / keyboard |
 |---|---|---|
-| Pan | one finger (no tool selected), or two fingers | drag, or middle-drag with a tool; `WASD` |
-| Zoom | pinch | wheel |
-| Draw paths | pick **Footpath** and draw any curve, or tap to extend the nearest path; paths bend round buildings | `1`, then drag or click |
-| Build | **Build** in the dock, pick a category, then drag a card onto the map or tap it and tap the map | `2`–`9`, then click |
+| Pan | one finger, also while placing a building; or two fingers | drag, or middle-drag with a tool; `WASD` |
+| Zoom | pinch, or the + and − buttons | wheel |
+| Draw paths | pick **Footpath**, draw a curve or tap to extend the nearest path, then **Build** | `1`, then drag or click |
+| Build | **Build** in the dock, pick a card, tap or drag to place it, then the green **Build** button | `2`–`9`, then click |
 | Turn a building | **Rotate** | `R` (`Shift+R` back, `Shift`+wheel finely); hold `Alt` to stop it snapping to paths |
 | Turn and tilt the view | twist two fingers, or the two arrows | right-drag, or `Q`/`E` |
-| Design the Main Building | tap it to open the editor; pinch to zoom | click it; wheel zooms, `Ctrl/Cmd+Z` undoes |
-| Demolish (50% refund) | **Demolish**, then tap or drag | `X`, then click or drag |
+| Design the Main Building | tap it to open the editor; pinch to zoom, twist to turn, **Plan** to see it from above; new rooms wait for **Build** | click it; wheel zooms, `Ctrl/Cmd+Z` undoes |
+| Demolish (50% refund) | **Bulldoze**, tap or drag over what should go, then confirm | `X`, then click or drag |
 | Answer an island event | tap a choice | click, or `1`–`4` |
 | Undo (full refund) | **Undo** | `Ctrl/Cmd+Z` |
 | Leave the tool | **Done** | `Esc` |

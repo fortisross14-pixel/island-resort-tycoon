@@ -1143,6 +1143,9 @@ button.mission:hover, button.mission:focus-visible { border-color: var(--lagoon)
 .int-floors button.on { background: var(--lagoon); color: #fff; }
 .int-zoom { position: absolute; right: 14px; top: 14px; display: grid; gap: 6px; }
 .int-zoom button { font-size: 20px; }
+.int-zoom .mirror .ico { transform: scaleX(-1); }
+.int-zoom .words { font-size: 14px; padding: 0 6px; }
+@media (max-width: 860px) { .int-zoom { right: 8px; top: 8px; gap: 4px; } .int-zoom button { min-width: 44px; min-height: 40px; } .int-zoom [data-look="in"], .int-zoom [data-look="out"] { display: none; } }
 .int-msg { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; width: max-content; max-width: calc(100% - 28px); padding: 9px 16px; border-radius: 18px; background: rgba(16, 50, 59, 0.88); color: #fff; font-weight: 700; font-size: 14px; text-align: center; pointer-events: none; }
 .int-msg:empty { display: none; }
 .int-yes { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px; border-radius: 22px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 8px 26px rgba(16, 50, 59, 0.3); white-space: nowrap; }

@@ -522,3 +522,14 @@ Feedback: mostly played on a Samsung tablet, held sideways.
       glides. Zoom buttons for one hand.
 - [x] **Room for the map.** The cards step aside while you place; buttons sit under the right thumb.
 - [x] **Swiping works on cards and lists** (buttons used to block it), and Full screen is in the menu.
+
+## Pass 16 — Rooms in 3D ✅
+
+Feedback: the room designer didn't look like the rest of the game.
+
+- [x] **The same view as the island.** The room designer and the Main Building's floors are seen
+      from the island's angle, with real walls and windows. The walls on your side are cut low.
+- [x] **Look around.** Drag the empty floor (designer), twist with two fingers, or use the turn
+      buttons. "Plan" shows it from above for exact work.
+- [x] **Pick what you see.** Furniture is picked up by any part of it, not only its tile.
+- [x] **No lost taps.** The browser used to swallow a tap made right after a swipe.
